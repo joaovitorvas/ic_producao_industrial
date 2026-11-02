@@ -213,7 +213,7 @@ No LASSO (regressão penalizada por norma $L_1$), a esparsidade é um artifício
 
 A mensagem central de Abadie (2021, Seções 5 e 6) é que aplicações mecânicas do método, sem atenção ao contexto econômico e à natureza estatística dos dados, produzem estimativas enganosas. Antes de estimar um Controle Sintético, o pesquisador deve verificar **seis requisitos fundamentais**:
 
-## 1. Magnitude do Efeito vs. Volatilidade Idiossincrática
+## Magnitude do Efeito vs. Volatilidade Idiossincrática
 
 Estudos de caso comparativos focam em uma única unidade tratada; logo, não contamos com a Lei dos Grandes Números transversal para cancelar choques aleatórios na pós-intervenção.
 
@@ -221,7 +221,7 @@ Estudos de caso comparativos focam em uma única unidade tratada; logo, não con
 - **Distinção crucial (Equação 6):** A volatilidade gerada por **fatores comuns** ($\boldsymbol{\lambda}_t$) que afetam todas as unidades é **neutralizada** pelo controle sintético. O problema reside exclusivamente na **volatilidade idiossincrática ($\varepsilon_{jt}$)** — aquela específica da unidade.
 - **Recomendação prática:** Quando a série mensal ou trimestral apresentar ruído idiossincrático elevado (alta variância de $\varepsilon_{jt}$), ela aumenta drasticamente o risco de *over-fitting* na janela pré-intervenção. Nesses casos, Abadie (2021) recomenda **filtrar ou suavizar o ruído** (por exemplo, via médias móveis, agregação trimestral, dessazonalização ou *Singular Value Thresholding* de Amjad, Shah e Shen, 2018) **tanto na unidade tratada quanto em todas as unidades do *donor pool*** antes de estimar o modelo.
 
-## 2. Regras de Ouro para Seleção do *Donor Pool* e Viés de Interpolação
+## Regras de Ouro para Seleção do *Donor Pool* e Viés de Interpolação
 
 Um erro comum é incluir "todos os países ou estados disponíveis" no *donor pool* achando que o algoritmo descartará automaticamente as unidades inadequadas. Como vimos na Seção @sec-teoria, inflar $J$ com unidades estruturalmente díspares aumenta a cota de viés e cria **viés de interpolação**. Siga rigorosamente três critérios de depuração:
 
@@ -229,14 +229,14 @@ Um erro comum é incluir "todos os países ou estados disponíveis" no *donor po
 2. **Excluir unidades atingidas por grandes choques idiossincráticos:** Se um país ou estado doador sofreu um choque severo específico (por exemplo, um colapso bancário local, uma guerra civil, um desastre natural extremo ou a Crise da Dívida Soberana Europeia na periferia do Euro em 2011–2013) que não teria afetado a unidade tratada na ausência da intervenção, ele deve ser retirado.
 3. **Restringir o *donor pool* a unidades com características semelhantes (Prevenção do Viés de Interpolação):** Mesmo que os pesos não extrapolem ($w_j \in [0,1]$), se o processo gerador de $Y^N_{jt}$ for não-linear nos atributos das unidades, o otimizador pode reproduzir a média da unidade tratada tirando a média entre dois extremos opostos (por exemplo, 50% de uma economia em hiper-crescimento e 50% de uma economia em depressão). Restringir o *donor pool* a pares estruturalmente comparáveis (ou usar o estimador penalizado de Abadie e L'Hour, 2021) evita esse viés de interpolação.
 
-## 3. Ausência de Antecipação (*No Anticipation*) e *Backdating*
+## Ausência de Antecipação (*No Anticipation*) e *Backdating*
 
 Se agentes econômicos *forward-looking* reagirem antes da promulgação oficial da política, ou se os primeiros sinais da crise/intervenção começarem antes da data formal, manter esses períodos de transição dentro de $1, \dots, T_0$ contaminará o cálculo dos pesos $\mathbf{W}^*$.
 
 - **Solução prática:** Ao menor sinal de antecipação, **retroaja a data da intervenção ($T_0$) no banco de dados** (*backdating*) para o último período claramente livre de efeitos de antecipação.
 - **Por que isso não enviesa o estimador?** Porque o Controle Sintético não impõe que $\tau_{1t}$ seja constante! Se você retroagir $T_0$ em alguns meses e o efeito ainda for nulo naquele intervalo inicial, o estimador simplesmente mostrará $\hat{\tau}_{1t} \approx 0$ nos meses de transição e capturará a totalidade do efeito quando ele emergir.
 
-## 4. Ausência de Interferência (*No Interference* / SUTVA e *Spillovers*)
+## Ausência de Interferência (*No Interference* / SUTVA e *Spillovers*)
 
 A hipótese de *Stable Unit Treatment Value Assumption* (SUTVA, Rubin, 1980) exige que o tratamento aplicado à unidade $j=1$ não afete os resultados $Y^N_{jt}$ das unidades do *donor pool* (*spillovers* ou efeitos de transbordamento).
 
@@ -244,7 +244,7 @@ A hipótese de *Stable Unit Treatment Value Assumption* (SUTVA, Rubin, 1980) exi
 - **Como proceder:** Se o *spillover* for forte, pode-se excluir os vizinhos contaminados e verificar na tabela de balanço o quanto a qualidade do ajuste pré-tratamento ($\mathbf{X}_1 - \mathbf{X}_0 \mathbf{W}^*$) piora. Alternativamente, se mantivermos uma unidade vizinha no controle sintético, usamos a **esparsidade dos pesos** para determinar a direção do viés.
   - *Exemplo (Reunificação Alemã):* A Áustria recebeu 42% do peso na Alemanha Sintética. Se a reunificação desviou investimentos da Áustria para a Alemanha Oriental (reduzindo o PIB austríaco), então o PIB da Alemanha Sintética caiu junto; logo, o efeito negativo estimado para a Alemanha Ocidental é um **limite inferior conservador** (em valor absoluto) do verdadeiro impacto negativo.
 
-## 5. A Condição da Envoltória Convexa e Transformações de Escala
+## A Condição da Envoltória Convexa e Transformações de Escala
 
 Para que $\mathbf{X}_1 - \mathbf{X}_0 \mathbf{W}^* \approx \mathbf{0}$, o vetor $\mathbf{X}_1$ precisa pertencer (ou estar muito próximo) à envoltória convexa de $\{\mathbf{X}_2, \dots, \mathbf{X}_{J+1}\}$.
 
@@ -258,7 +258,7 @@ E se a unidade tratada for extrema no **nível** da variável de resultado $Y_{1
    - *Vantagem:* Aplicando o operador diferença à equação $(6)$, obtemos $\Delta Y^N_{jt} = \Delta \delta_t + \Delta \boldsymbol{\theta}_t \mathbf{Z}_j + \Delta \boldsymbol{\lambda}_t \boldsymbol{\mu}_j + \Delta \varepsilon_{jt}$. Se os fatores comuns $\boldsymbol{\lambda}_t$ variarem lentamente no tempo ($\Delta \boldsymbol{\lambda}_t$ pequeno), diferenciar ajuda a controlar o viés.
    - *Perigo (Alerta de Abadie, 2021, p. 412):* Se os choques idiossincráticos $\varepsilon_{jt}$ forem aproximadamente independentes no tempo, a variância do ruído diferenciado dobra: $\text{Var}(\Delta \varepsilon_{jt}) = 2\text{Var}(\varepsilon_{jt}) > \text{Var}(\varepsilon_{jt})$. Pela cota de viés da Seção @sec-teoria, inflar a variância do ruído aumenta o risco de *over-fitting* e pode **aumentar** o viés do Controle Sintético!
 
-## 6. Horizonte de Tempo Pré e Pós-Intervenção
+## Horizonte de Tempo Pré e Pós-Intervenção
 
 - **O *trade-off* de $T_0$ longo vs. Quebras Estruturais:** Embora um $T_0$ grande reduza a cota de viés sob estabilidade estrutural, janelas pré-intervenção longas demais (por exemplo, várias décadas) podem atravessar mudanças de regime nas quais as cargas fatoriais $\boldsymbol{\mu}_j$ deixam de ser constantes. Nesses casos, escolher $\mathbf{V}$ atribuindo maior peso às janelas pré-intervenção mais recentes mitiga a instabilidade estrutural.
 - **Horizonte pós-intervenção ($T - T_0$):** Se o efeito da política levar anos para maturar, dados pós-intervenção curtos não detectarão o impacto. Uma solução proativa sugerida por Abadie (2021, Seção 5) é utilizar **indicadores antecedentes (*leading indicators*) ou resultados substitutos (*surrogate outcomes*)** que respondam mais rapidamente à intervenção.
@@ -271,7 +271,7 @@ Em estudos de caso agregados, a inferência clássica baseada em amostragem repe
 
 Por isso, Abadie, Diamond e Hainmueller (2010) propõem um modo de **inferência baseada no desenho (*design-based permutation inference*)**, diretamente inspirado nos testes exatos de randomização de Fisher (1935).
 
-## 1. Placebos no Espaço (*In-Space Placebos*) e a Razão de RMSPE
+## Placebos no Espaço (*In-Space Placebos*) e a Razão de RMSPE
 
 A ideia é simples e intuitiva: reatribuímos artificialmente a intervenção, uma unidade por vez, para cada uma das $J$ unidades do *donor pool* (tratando a unidade $j \in \{2, \dots, J+1\}$ como se tivesse sofrido a intervenção no instante $T_0$ e usando as demais $J$ unidades como doadoras). Assim, obtemos uma distribuição empírica de "efeitos placebo" sob a hipótese nula de ausência de efeito.
 
@@ -301,7 +301,7 @@ Duas extensões práticas importantes para a inferência por placebos no espaço
 - **Descarte de placebos com mau ajuste pré-tratamento:** Alternativamente ao uso de $r_j$, pode-se avaliar a distribuição de $R_j(T_0+1, T)$ descartando os placebos cujo erro pré-tratamento $R_j(1, T_0)$ seja muito superior ao da unidade tratada (por exemplo, $R_j(1, T_0) > 2 R_1(1, T_0)$ ou $\text{MSPE}_{\text{pré}, j} > 5 \times \text{MSPE}_{\text{pré}, 1}$).
 - **Testes Unilaterais (Ganho de Poder em Amostras Pequenas):** Se a teoria econômica prevê a direção do efeito (por exemplo, uma recessão reduz a produção industrial, $\tau_{1t} < 0$), substituir $Y_{jt} - \hat{Y}^N_{jt}$ na equação $(9)$ pela sua parte positiva $(Y_{jt} - \hat{Y}^N_{jt})^+$ ou negativa $(Y_{jt} - \hat{Y}^N_{jt})^-$ produz inferência unilateral com substancial ganho de poder estatístico (Abadie, 2021, p. 404).
 
-## 2. Placebo no Tempo (*Backdating / In-Time Placebo*)
+## Placebo no Tempo (*Backdating / In-Time Placebo*)
 
 No teste de placebo no tempo (inspirado nos testes pré-programa de Heckman e Hotz, 1989), **antecipamos artificialmente a data da intervenção** para um período $T_{\text{placebo}} < T_0$ (por exemplo, na aplicação alemã, Abadie retroage a reunificação de 1990 para 1980).
 
@@ -310,7 +310,7 @@ No teste de placebo no tempo (inspirado nos testes pré-programa de Heckman e Ho
   1. A trajetória sintética deve continuar acompanhando de perto a trajetória real durante todo o intervalo de validação $(T_{\text{placebo}} + 1, \dots, T_0)$, sem abrir hiatos espúrios antes da intervenção verdadeira;
   2. O descolamento entre a série real e a sintética deve surgir apenas a partir da data da intervenção verdadeira $T_0$.
 
-## 3. Sensibilidade *Leave-One-Out* (LOO) e Robustez aos Preditores
+## Sensibilidade *Leave-One-Out* (LOO) e Robustez aos Preditores
 
 As conclusões de um estudo empírico não podem depender de uma escolha arbitrária na matriz $[\mathbf{X}_1 : \mathbf{X}_0]$. Abadie (2021, Seção 7) destaca a necessidade de verificar a sensibilidade em duas dimensões:
 
@@ -325,7 +325,7 @@ As conclusões de um estudo empírico não podem depender de uma escolha arbitr�
 
 A literatura de Controle Sintético expandiu-se rapidamente nos últimos anos para resolver desafios práticos específicos. Abaixo resumimos as cinco principais frentes detalhadas por Abadie (2021, Seção 8):
 
-## 1. Múltiplas Unidades Tratadas e Controle Sintético Penalizado (Abadie e L'Hour, 2021)
+## Múltiplas Unidades Tratadas e Controle Sintético Penalizado (Abadie e L'Hour, 2021)
 
 Quando há $I \ge 1$ unidades tratadas ou dados desagregados, duas dificuldades surgem: (i) o ponto $\mathbf{X}_i$ pode cair *dentro* da envoltória convexa de $\mathbf{X}_0$, gerando infinitas soluções $\mathbf{W}^*$ que reproduzem perfeitamente $\mathbf{X}_i$, e (ii) algumas soluções podem combinar unidades muito distantes de $\mathbf{X}_i$, gerando **viés de interpolação**.
 
@@ -337,7 +337,7 @@ $$\mathbf{W}^*_i(\lambda) = \arg\min_{\mathbf{W} \in \Delta^J} \left\{ \|\mathbf
 - O segundo termo penaliza atribuir peso $w_j$ a doadores cujas características individuais $\mathbf{X}_j$ estejam longe de $\mathbf{X}_i$;
 - Quando $\lambda \to 0$, recuperamos o Controle Sintético clássico (escolhendo, dentre eventuais múltiplas soluções, a que minimiza a distância par-a-par); quando $\lambda \to \infty$, o estimador converge para o *nearest-neighbor matching* (1-para-1). Para qualquer $\lambda > 0$ (escolhido por validação cruzada), a solução é garantidamente **única e esparsa**.
 
-## 2. Correção de Viés e *Augmented Synthetic Control* (Ben-Michael, Feller e Rothstein, 2021)
+## Correção de Viés e *Augmented Synthetic Control* (Ben-Michael, Feller e Rothstein, 2021)
 
 Quando $\mathbf{X}_i$ não pode ser reproduzido perfeitamente pelos doadores ($\mathbf{X}_i \neq \mathbf{X}_0 \mathbf{W}^*_i$), pode restar um viés de incompatibilidade de preditores. Inspirados nos estimadores de *matching* com correção de viés de Rubin (1973) e Abadie e Imbens (2011), Abadie e L'Hour (2021) e Ben-Michael, Feller e Rothstein (2021) propõem estimar uma função de regressão $\hat{\mu}_{0t}(\mathbf{X})$ nos doadores não tratados e ajustar o estimador:
 
@@ -345,16 +345,16 @@ $$\hat{\tau}^{\text{BC}}_{it} = \left( Y_{it} - \sum_{j=I+1}^{I+J} w^*_{ij} Y_{j
 
 A segunda igualdade na equação $(13)$ oferece uma intuição cristalina: o Controle Sintético Corrigido por Viés equivale a **aplicar o Controle Sintético aos resíduos da regressão** de $Y_{jt}$ sobre os preditores $\mathbf{X}_j$.
 
-## 3. Métodos Baseados em Regressão Regularizada e *Synthetic DiD*
+## Métodos Baseados em Regressão Regularizada e *Synthetic DiD*
 
 - **Regressão *Elastic Net* com Intercepto (Doudchenko e Imbens, 2016):** Propõem relaxar as restrições de não-negatividade e soma unitária, estimando $\hat{Y}^N_{1t} = \hat{\alpha} + \sum_{j=2}^{J+1} \hat{w}_j Y_{jt}$ por meio da minimização do erro pré-intervenção acrescido de uma penalidade *Elastic Net* (combinação de Ridge $L_2$ e LASSO $L_1$).
 - **Synthetic Difference-in-Differences (Arkhangelsky et al., 2021):** Combina pesos nas unidades ($w_j$, que alinham tendências pré-intervenção entre tratados e doadores) com **pesos nos períodos de tempo pré-intervenção** ($\lambda_t$, que dão maior importância aos períodos pré-tratamento mais parecidos com o pós-tratamento), unificando as propriedades de dupla robustez do DiD e do Controle Sintético.
 
-## 4. Completamento de Matrizes (*Matrix Completion*)
+## Completamento de Matrizes (*Matrix Completion*)
 
 Amjad, Shah e Shen (2018) (*Robust Synthetic Control*) e Athey et al. (2021) tratam o problema de avaliação causal como um problema de **imputação de entradas faltantes em uma matriz de painel** $(J+1) \times T$, onde os valores contrafactuais $Y^N_{1t}$ para $t > T_0$ são as células ausentes (*missing*). Assumindo que a matriz subjacente de sinal $\mathbf{M} = [f(\boldsymbol{\mu}_j, \boldsymbol{\lambda}_t)]$ tem **posto baixo (*low-rank*)**, utiliza-se decomposição em valores singulares truncada (*Singular Value Thresholding* — SVD) ou regularização por norma nuclear para filtrar o ruído $\varepsilon_{jt}$, lidar com painéis desbalanceados e reconstruir o contrafactual.
 
-## 5. Novos Procedimentos de Inferência em Série Temporal
+## Novos Procedimentos de Inferência em Série Temporal
 
 Quando $T_0$ é grande e os resíduos $u_t = Y_{1t} - \hat{Y}^N_{1t}$ são estacionários e fracamente dependentes, surgem alternativas à permutação entre unidades:
 
