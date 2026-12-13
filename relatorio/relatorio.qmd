@@ -1,0 +1,2168 @@
+---
+title: "Relatório sobre o Impacto da Grande Recessão Brasileira (2014–2016) com o Método de Controle Sintético"
+author: 'João Vitor Vasconcelos Lima `\\`{=latex} Orientação: Profª. Dra. Airlane Pereira Alencar'
+date: last-modified
+date-format: "DD/MM/YYYY"
+execute:
+  echo: false
+  warning: false
+  message: false
+format:
+  pdf:
+    include-in-header:
+      text: |
+        \usepackage{fvextra}
+        \usepackage{float}
+        \usepackage{booktabs}
+        \usepackage{makecell}
+        \usepackage{array}
+        \DefineVerbatimEnvironment{Highlighting}{Verbatim}{breaklines,commandchars=\\\{\}}
+        \RecustomVerbatimEnvironment{verbatim}{Verbatim}{breaklines}
+---
+
+```{r}
+#| cache: false
+#| message: false
+#| warning: false
+#| include: false
+
+library(fredr)
+library(tidyverse)
+library(lubridate)
+library(tidysynth)
+library(kernlab)
+library(dotenv)
+
+set.seed(23)
+
+if (file.exists("./../dados/.env")) {
+  dotenv::load_dot_env(file = "./../dados/.env")
+} else if (file.exists("./dados/.env")) {
+  dotenv::load_dot_env(file = "./dados/.env")
+}
+
+fredr_set_key(Sys.getenv("FRED_API_KEY"))
+
+# Formatação numérica pt-BR e dicionário de nomes acentuados
+fmt_br <- function(x, digits = 2) {
+  formatC(x, format = "f", digits = digits, decimal.mark = ",", big.mark = ".")
+}
+
+fmt_math <- function(x, digits = 2) {
+  formatC(x, format = "f", digits = digits, decimal.mark = "{,}", big.mark = ".")
+}
+
+nomes_paises_pt_all <- c(
+  "Brasil"        = "Brasil",
+  "Chile"         = "Chile",
+  "Colombia"      = "Colômbia",
+  "Costa_Rica"    = "Costa Rica",
+  "Mexico"        = "México",
+  "Canada"        = "Canadá",
+  "EUA"           = "EUA",
+  "Alemanha"      = "Alemanha",
+  "Austria"       = "Áustria",
+  "Belgica"       = "Bélgica",
+  "Dinamarca"     = "Dinamarca",
+  "Espanha"       = "Espanha",
+  "Finlandia"     = "Finlândia",
+  "Franca"        = "França",
+  "Grecia"        = "Grécia",
+  "Holanda"       = "Holanda",
+  "Irlanda"       = "Irlanda",
+  "Islandia"      = "Islândia",
+  "Italia"        = "Itália",
+  "Luxemburgo"    = "Luxemburgo",
+  "Noruega"       = "Noruega",
+  "Portugal"      = "Portugal",
+  "Reino_Unido"   = "Reino Unido",
+  "Suecia"        = "Suécia",
+  "Eslovaquia"    = "Eslováquia",
+  "Eslovenia"     = "Eslovênia",
+  "Estonia"       = "Estônia",
+  "Hungria"       = "Hungria",
+  "Letonia"       = "Letônia",
+  "Lituania"      = "Lituânia",
+  "Polonia"       = "Polônia",
+  "Rep_Tcheca"    = "Rep. Tcheca",
+  "Russia"        = "Rússia",
+  "Coreia_do_Sul" = "Coreia do Sul",
+  "India"         = "Índia",
+  "Indonesia"     = "Indonésia",
+  "Israel"        = "Israel",
+  "Japao"         = "Japão",
+  "Turquia"       = "Turquia",
+  "Africa_do_Sul" = "África do Sul"
+)
+
+# Solucionador convexo de Controle Sintético via Programação Quadrática (ipop)
+solve_scm_qp <- function(X1, X0, V_diag = NULL, margin = 1e-6, sigf = 7, bound = 10) {
+  X1 <- as.numeric(X1)
+  X0 <- as.matrix(X0)
+  k <- length(X1)
+  J <- ncol(X0)
+  if (is.null(V_diag)) V_diag <- rep(1, k)
+  V_diag <- V_diag / sum(V_diag) * k
+  sqrtV <- sqrt(pmax(V_diag, 0))
+  X1_s <- X1 * sqrtV
+  X0_s <- X0 * sqrtV
+
+  H <- crossprod(X0_s)
+  c_vec <- -as.numeric(crossprod(X0_s, X1_s))
+  scale_fac <- max(diag(H), na.rm = TRUE)
+  if (!is.finite(scale_fac) || scale_fac <= 0) scale_fac <- 1
+
+  solve_try <- function(H_mat, m = margin, sf = sigf) {
+    res <- kernlab::ipop(
+      c = c_vec / scale_fac,
+      H = H_mat,
+      A = matrix(1, nrow = 1, ncol = J),
+      b = 1,
+      l = rep(0, J),
+      u = rep(1, J),
+      r = 0,
+      margin = m,
+      sigf = sf,
+      bound = bound,
+      verb = 0
+    )
+    w <- pmax(kernlab::primal(res), 0)
+    if (sum(w) > 0) w <- w / sum(w)
+    list(w = w, how = res@how)
+  }
+
+  out <- tryCatch(solve_try(H / scale_fac + 1e-10 * diag(J)), error = function(e) NULL)
+  if (is.null(out) || !grepl("converged", out$how, ignore.case = TRUE)) {
+    out <- tryCatch(solve_try(H / scale_fac + 1e-7 * diag(J), m = 1e-4, sf = 5), error = function(e) {
+      solve_try(H / scale_fac + 1e-5 * diag(J), m = 1e-4, sf = 4)
+    })
+  }
+  w <- out$w
+  names(w) <- colnames(X0)
+  list(w = w, how = out$how)
+}
+
+# Controle Sintético Penalizado par-a-par (Abadie & L'Hour, 2021)
+solve_scm_penalized <- function(X1, X0, lambda = 0, margin = 1e-6, sigf = 7, bound = 10) {
+  X1 <- as.numeric(X1)
+  X0 <- as.matrix(X0)
+  k <- length(X1)
+  J <- ncol(X0)
+
+  H <- (2 / k) * crossprod(X0)
+  d_vec <- colMeans((X0 - X1)^2)
+  c_vec <- -(2 / k) * as.numeric(crossprod(X0, X1)) + lambda * d_vec
+  scale_fac <- max(diag(H), na.rm = TRUE)
+  if (!is.finite(scale_fac) || scale_fac <= 0) scale_fac <- 1
+
+  solve_try <- function(H_mat, m = margin, sf = sigf) {
+    res <- kernlab::ipop(
+      c = c_vec / scale_fac,
+      H = H_mat,
+      A = matrix(1, nrow = 1, ncol = J),
+      b = 1,
+      l = rep(0, J),
+      u = rep(1, J),
+      r = 0,
+      margin = m,
+      sigf = sf,
+      bound = bound,
+      verb = 0
+    )
+    w <- pmax(kernlab::primal(res), 0)
+    if (sum(w) > 0) w <- w / sum(w)
+    list(w = w, how = res@how)
+  }
+
+  out <- tryCatch(solve_try(H / scale_fac + 1e-10 * diag(J)), error = function(e) NULL)
+  if (is.null(out) || !grepl("converged", out$how, ignore.case = TRUE)) {
+    out <- tryCatch(solve_try(H / scale_fac + 1e-7 * diag(J), m = 1e-4, sf = 5), error = function(e) {
+      solve_try(H / scale_fac + 1e-5 * diag(J), m = 1e-4, sf = 4)
+    })
+  }
+  w <- out$w
+  names(w) <- colnames(X0)
+  list(w = w, how = out$how)
+}
+
+# Otimizador aninhado com múltiplos pontos iniciais para matriz V
+solve_scm_nested_multistart <- function(X1, X0, Z1, Z0, n_starts = 8) {
+  X1 <- as.numeric(X1)
+  X0 <- as.matrix(X0)
+  Z1 <- as.numeric(Z1)
+  Z0 <- as.matrix(Z0)
+  k <- length(X1)
+
+  X_all <- cbind(X1, X0)
+  sd_x <- apply(X_all, 1, sd)
+  sd_x[sd_x == 0] <- 1
+  X1_std <- X1 / sd_x
+  X0_std <- X0 / sd_x
+
+  obj_fn <- function(par) {
+    if (any(!is.finite(par))) return(1e12)
+    par_c <- pmin(pmax(par, -20), 20)
+    ex <- exp(par_c - max(par_c))
+    V_diag <- ex / sum(ex)
+    if (any(!is.finite(V_diag)) || sum(V_diag) <= 0) return(1e12)
+    sol <- solve_scm_qp(X1_std, X0_std, V_diag = V_diag)
+    synth_z <- as.numeric(Z0 %*% sol$w)
+    val <- mean((Z1 - synth_z)^2)
+    if (!is.finite(val)) 1e12 else val
+  }
+
+  starts <- vector("list", n_starts + 1)
+  starts[[1]] <- rep(0, k)
+  for (i in seq_len(n_starts)) {
+    starts[[i + 1]] <- rnorm(k, mean = 0, sd = 1.5)
+  }
+
+  best_val <- Inf
+  best_par <- rep(0, k)
+  for (s in seq_along(starts)) {
+    opt_nm <- optim(starts[[s]], obj_fn, method = "Nelder-Mead",
+                    control = list(maxit = 250, reltol = 1e-6))
+    if (opt_nm$value < best_val) {
+      best_val <- opt_nm$value
+      best_par <- opt_nm$par
+    }
+  }
+  opt_bfgs <- optim(best_par, obj_fn, method = "BFGS",
+                    control = list(maxit = 200, reltol = 1e-7))
+  if (opt_bfgs$value < best_val) {
+    best_val <- opt_bfgs$value
+    best_par <- opt_bfgs$par
+  }
+
+  ex <- exp(best_par - max(best_par))
+  V_best <- ex / sum(ex)
+  sol_best <- solve_scm_qp(X1_std, X0_std, V_diag = V_best)
+  list(w = sol_best$w, V = V_best)
+}
+
+run_scm_panel <- function(painel, treated_unit, donor_units, t_pre,
+                          pred_spec = "all_147", V_mode = "identity",
+                          n_starts = 8, data_ini_ref = as.Date("2002-01-01")) {
+  mat_wide <- painel %>%
+    filter(pais %in% c(treated_unit, donor_units)) %>%
+    select(mes_id, pais, value_norm) %>%
+    pivot_wider(names_from = pais, values_from = value_norm) %>%
+    arrange(mes_id)
+
+  meses <- mat_wide$mes_id
+  datas_wide <- data_ini_ref %m+% months(meses - 1)
+  Z_all <- as.matrix(mat_wide %>% select(all_of(donor_units)))
+  Y1_all <- mat_wide[[treated_unit]]
+
+  pre_idx <- which(meses <= t_pre)
+  Z1 <- Y1_all[pre_idx]
+  Z0 <- Z_all[pre_idx, , drop = FALSE]
+
+  build_windows <- function(win_list) {
+    X1_w <- numeric(length(win_list))
+    X0_w <- matrix(0, nrow = length(win_list), ncol = length(donor_units))
+    rownames(X0_w) <- names(win_list)
+    colnames(X0_w) <- donor_units
+    for (i in seq_along(win_list)) {
+      idx <- which(meses %in% win_list[[i]])
+      X1_w[i] <- mean(Y1_all[idx])
+      X0_w[i, ] <- colMeans(Z_all[idx, , drop = FALSE])
+    }
+    list(X1 = X1_w, X0 = X0_w)
+  }
+
+  if (pred_spec == "all_147") {
+    X1 <- Z1; X0 <- Z0
+  } else if (pred_spec == "annual_13") {
+    yrs <- 2002:2014
+    win_list <- setNames(lapply(yrs, function(y) {
+      meses[year(datas_wide) == y & meses <= t_pre]
+    }), as.character(yrs))
+    mats <- build_windows(win_list)
+    X1 <- mats$X1; X0 <- mats$X0
+  } else if (pred_spec == "win_6") {
+    win_list <- list(
+      "2002_2004" = meses[year(datas_wide) %in% 2002:2004],
+      "2005_2007" = meses[year(datas_wide) %in% 2005:2007],
+      "2008_2009" = meses[year(datas_wide) %in% 2008:2009],
+      "2010_2011" = meses[year(datas_wide) %in% 2010:2011],
+      "2012"      = meses[year(datas_wide) == 2012],
+      "2013_14T1" = meses[year(datas_wide) >= 2013 & meses <= t_pre]
+    )
+    mats <- build_windows(win_list)
+    X1 <- mats$X1; X0 <- mats$X0
+  } else if (pred_spec == "win_3") {
+    win_list <- list(
+      "2002_2007" = meses[year(datas_wide) %in% 2002:2007],
+      "2008_2011" = meses[year(datas_wide) %in% 2008:2011],
+      "2012_14T1" = meses[year(datas_wide) >= 2012 & meses <= t_pre]
+    )
+    mats <- build_windows(win_list)
+    X1 <- mats$X1; X0 <- mats$X0
+  } else if (pred_spec == "last36_plus_early") {
+    early_meses <- meses[meses <= (t_pre - 36)]
+    late_meses <- meses[meses > (t_pre - 36) & meses <= t_pre]
+    win_list <- c(
+      list("early" = early_meses),
+      setNames(as.list(late_meses), paste0("m", late_meses))
+    )
+    mats <- build_windows(win_list)
+    X1 <- mats$X1; X0 <- mats$X0
+  } else {
+    stop("Especificação desconhecida: ", pred_spec)
+  }
+
+  if (V_mode == "identity") {
+    sol <- solve_scm_qp(X1, X0, V_diag = rep(1, length(X1)))
+    w <- sol$w
+  } else {
+    sol <- solve_scm_nested_multistart(X1, X0, Z1, Z0, n_starts = n_starts)
+    w <- sol$w
+  }
+
+  synth_all <- as.numeric(Z_all %*% w)
+  df_traj <- tibble(
+    mes_id  = meses,
+    date    = datas_wide,
+    real_y  = Y1_all,
+    synth_y = synth_all,
+    gap     = Y1_all - synth_all,
+    gap_pct = 100 * (Y1_all / synth_all - 1)
+  )
+
+  list(w = sort(w, decreasing = TRUE), traj = df_traj)
+}
+```
+
+# Análise Exploratória
+
+```{r}
+#| cache: true
+#| message: false
+#| warning: false
+
+set.seed(23)
+
+if (!fredr_has_key()) {
+  if (file.exists("./../dados/.env")) {
+    dotenv::load_dot_env(file = "./../dados/.env")
+  } else if (file.exists("./dados/.env")) {
+    dotenv::load_dot_env(file = "./dados/.env")
+  }
+  fredr_set_key(Sys.getenv("FRED_API_KEY"))
+}
+
+df_bra_fred <- fredr(
+  series_id         = "BRAPRINTO01GPSAM",
+  observation_start = as.Date("2002-01-01")
+) %>%
+  filter(!is.na(value)) %>%
+  arrange(date) %>%
+  mutate(
+    indice_bruto = 100 * cumprod(1 + value / 100),
+    base_pre     = mean(indice_bruto[date < as.Date("2014-04-01")], na.rm = TRUE),
+    value_norm   = 100 * indice_bruto / base_pre
+  )
+
+y <- df_bra_fred$value_norm
+
+meses_pt <- c("janeiro", "fevereiro", "março", "abril", "maio", "junho",
+              "julho", "agosto", "setembro", "outubro", "novembro", "dezembro")
+meses_abrev_pt <- c("jan.", "fev.", "mar.", "abr.", "mai.", "jun.",
+                    "jul.", "ago.", "set.", "out.", "nov.", "dez.")
+ultima_data_bra    <- max(df_bra_fred$date)
+ultimo_mes_extenso <- paste0(meses_pt[month(ultima_data_bra)], " de ", year(ultima_data_bra))
+ultimo_mes_abrev   <- paste0(meses_abrev_pt[month(ultima_data_bra)], "/", year(ultima_data_bra))
+```
+
+## Série Temporal da Produção Industrial Brasileira
+
+```{r}
+#| fig-width: 9.5
+#| fig-height: 4.5
+
+choques_df <- tibble(
+  data   = as.Date(c("2008-12-01", "2014-11-01", "2018-05-01", "2020-03-01")),
+  evento = factor(
+    c("Dez/2008: Crise Subprime",
+      "Nov/2014: Choque pós-eleitoral",
+      "Mai/2018: Greve dos caminhoneiros",
+      "Mar/2020: Pandemia COVID-19"),
+    levels = c("Dez/2008: Crise Subprime",
+               "Nov/2014: Choque pós-eleitoral",
+               "Mai/2018: Greve dos caminhoneiros",
+               "Mar/2020: Pandemia COVID-19")
+  )
+)
+
+ggplot(df_bra_fred, aes(x = date, y = value_norm)) +
+  geom_hline(yintercept = 100, linetype = "dotted", color = "gray45", linewidth = 0.6) +
+  geom_line(color = "#1B4965", linewidth = 0.9) +
+  geom_vline(
+    data = choques_df,
+    aes(xintercept = data, color = evento),
+    linetype = "dashed", linewidth = 0.85
+  ) +
+  scale_color_manual(values = c(
+    "Dez/2008: Crise Subprime"          = "#c0392b",
+    "Nov/2014: Choque pós-eleitoral"    = "#1d4ed8",
+    "Mai/2018: Greve dos caminhoneiros" = "#d97706",
+    "Mar/2020: Pandemia COVID-19"       = "#15803d"
+  )) +
+  scale_x_date(date_breaks = "2 years", date_labels = "%Y", expand = c(0.01, 0.01)) +
+  scale_y_continuous(breaks = sort(unique(c(seq(75, 115, by = 5), 100)))) +
+  labs(
+    title    = paste0("Produção Industrial Brasileira (Jan/2002–", ultimo_mes_abrev, ")"),
+    subtitle = "Série encadeada OCDE/FRED com média Jan/2002–Mar/2014 igual a 100 (linha pontilhada).",
+    x        = NULL,
+    y        = "Índice (Média Jan/2002–Mar/2014 = 100)",
+    color    = NULL
+  ) +
+  theme_minimal(base_size = 10.5) +
+  theme(
+    legend.position  = "top",
+    panel.grid.minor = element_blank(),
+    plot.title       = element_text(face = "bold", size = 12.5),
+    plot.subtitle    = element_text(size = 9.8, color = "gray35")
+  ) +
+  guides(color = guide_legend(nrow = 2))
+```
+
+A figura acima apresenta a trajetória da produção industrial brasileira entre janeiro de 2002 e `r ultimo_mes_extenso`, construída a partir da série mensal dessazonalizada da OCDE/FRED (*Main Economic Indicators*, código `BRAPRINTO01GPSAM`) e encadeada em número-índice com média do período pré-intervenção (jan./2002–mar./2014) igual a 100.
+
+## Principais choques
+
+| Período | Evento | Fontes | Legenda |
+|:-----------------|:-----------------|:-----------------|:-----------------|
+| Dezembro de 2008 | Impacto primário da Crise Financeira Internacional (*Subprime*), marcando quebra na expansão industrial. | De Freitas (2009) | Linha tracejada vermelha |
+|  |  |  |  |
+| Novembro de 2014 | Choque de expectativas pós-eleitoral e esgotamento da Nova Matriz Econômica, aprofundando o ciclo recessivo iniciado no 1º semestre. | Barbosa Filho (2017) | Linha tracejada azul |
+|  |  |  |  |
+| Maio de 2018 | Greve dos Caminhoneiros, com paralisação logística e queda abrupta pontual da atividade fabril. | G1 (2018) | Linha tracejada âmbar |
+|  |  |  |  |
+| Março de 2020 | OMS declara pandemia de COVID-19, gerando choque sistêmico nas cadeias de suprimentos e na produção. | G1 (2020); BBC (2020) | Linha tracejada verde |
+
+Note-se a distinção entre o marco exploratório de **novembro de 2014** e a data de intervenção adotada na análise causal (**abril de 2014**).
+
+Segundo a datação oficial do Comitê de Datação de Ciclos Econômicos (CODACE/FGV, 2015, 2020), a economia brasileira atingiu o pico cíclico em março de 2014 (1º trimestre de 2014), iniciando formalmente a recessão em abril de 2014; novembro de 2014 corresponde ao ponto em que a retração industrial se aprofunda e se torna visualmente mais aguda na série mensal.
+
+## Decomposição STL (Tendência, Sazonalidade Residual e Ruído)
+
+Para verificar a presença de eventual sazonalidade residual na série já dessazonalizada pela OCDE/FRED e inspecionar sua componente de tendência, aplicamos a decomposição STL (*Seasonal-Trend decomposition using LOESS*) em duas especificações: com janela sazonal periódica e com janela local flexível (`s.window = 7`, `t.window = 50`).
+
+```{r}
+#| fig-height: 4.0
+
+yts <- ts(y, freq = 12, start = 2002)
+stl_per <- stl(yts, "per")
+stl_sw7 <- stl(yts, s.window = 7, t.window = 50, t.jump = 1)
+
+seas_per <- as.numeric(stl_per$time.series[, "seasonal"])
+seas_sw7 <- as.numeric(stl_sw7$time.series[, "seasonal"])
+dates_stl <- df_bra_fred$date
+
+amp_per      <- diff(range(seas_per))
+amp_sw7      <- diff(range(seas_sw7))
+amp_sw7_0809 <- diff(range(seas_sw7[year(dates_stl) %in% 2008:2009]))
+amp_sw7_1921 <- diff(range(seas_sw7[year(dates_stl) %in% 2019:2021]))
+
+plot(stl_per, main = "Decomposição STL: Janela Sazonal Periódica")
+```
+
+```{r}
+#| fig-height: 4.0
+
+plot(stl_sw7, main = "Decomposição STL: Janela Sazonal Local (s.window = 7, t.window = 50)")
+```
+
+A comparação entre as duas decomposições esclarece a qualidade do ajuste sazonal da fonte primária. Sob janela sazonal periódica (constante ao longo dos anos), a componente sazonal extraída oscila dentro de uma amplitude reduzida de **`r fmt_br(amp_per, 2)` ponto** (entre `r fmt_br(min(seas_per), 2)` e `r fmt_br(max(seas_per), 2)`), confirmando que o ajuste sazonal realizado pela OCDE já remove praticamente toda a periodicidade anual da série.
+
+Por outro lado, ao empregar uma janela local muito curta (`s.window = 7`), a amplitude aparente da componente sazonal salta para **`r fmt_br(amp_sw7, 2)` pontos**, concentrando variações espúrias justamente em torno das rupturas abruptas de 2008–2009 (amplitude de `r fmt_br(amp_sw7_0809, 2)` pontos) e 2019–2021 (amplitude de `r fmt_br(amp_sw7_1921, 2)` pontos). Esse contraste mostra que uma janela local excessivamente flexível sobre uma série já dessazonalizada confunde choques macroeconômicos extremos com oscilações sazonais, devendo-se preferir a especificação periódica para fins diagnósticos.
+
+{{< pagebreak >}}
+
+# Estudo Causal do Impacto da Grande Recessão Brasileira (2014–2016)
+
+## Metodologia e Delimitação do Estimando
+
+Para estimar o impacto da Grande Recessão Brasileira (2014–2016) sobre a produção industrial, utilizamos o **Método de Controle Sintético** (Abadie et al., 2010, 2015; Abadie, 2021; Ferman, Pinto & Possebom, 2020). A estratégia constrói um contrafactual para o Brasil a partir de uma combinação convexa de economias não expostas à recessão doméstica brasileira, de modo que sua trajetória pré-intervenção reproduza o comportamento industrial brasileiro antes do choque.
+
+Dois cuidados metodológicos delimitam com precisão o escopo causal deste estudo:
+
+1.  **Janela causal principal versus análise de persistência e pandemia:** Seguindo a datação mensal oficial do CODACE/FGV (2020), o pico pré-recessivo ocorreu em março de 2014 e a recessão estendeu-se por **33 meses**, entre **abril de 2014 e dezembro de 2016**. Definimos **abr./2014–dez./2016** como o **horizonte causal principal** da avaliação.
+
+    O triênio subsequente (**jan./2017–dez./2019**, 36 meses) é reportado separadamente como **análise descritiva de persistência (histerese)**, pois a economia brasileira sofreu novos choques domésticos idiossincráticos não atribuíveis à recessão de 2014–2016 — com destaque para a **Greve dos Caminhoneiros (maio de 2018)** e o **rompimento da barragem de Brumadinho (janeiro de 2019)**, que paralisou operações de minério de ferro e afetou diretamente a indústria extrativa mineral (Seção B, incluída no indicador `PRINTO01`). A partir de 2020, o choque global simultâneo da COVID-19 e os gargalos subsequentes inviabilizam qualquer grupo de controle não tratado (Abadie, 2021, pp. 409, 413), encerrando o painel em dezembro de 2019.
+
+2.  **Interpretação do estimando:** O hiato estimado $\hat{\tau}_{1t} = Y_{1t} - \hat{Y}^N_{1t}$ mede o **diferencial líquido de tudo o que ocorreu na indústria brasileira após abril de 2014 e não ocorreu nas economias do grupo de doadores**, combinando choques fiscais, monetários, políticos e setoriais domésticos (e, quando não totalmente espelhados pelos doadores, eventuais exposições diferenciais a preços de commodities).
+
+```{r}
+data_ini         <- as.Date("2002-01-01")
+data_fim         <- as.Date("2019-12-01")
+data_intervencao <- as.Date("2014-04-01") # Início da recessão segundo CODACE/FGV (pico em Mar/2014)
+
+id <- function(d) {
+  d <- as.Date(d)
+  (year(d) - year(data_ini)) * 12 + month(d) - month(data_ini) + 1
+}
+
+t_tratamento <- id(data_intervencao) # Abr/2014 = 148
+t_pre        <- t_tratamento - 1     # Mar/2014 = 147 (último mês pré-intervenção)
+t_rec_end    <- id("2016-12-01")     # Dez/2016 = 180 (fim da recessão CODACE)
+t_end        <- id("2019-12-01")     # Dez/2019 = 216
+```
+
+## Dados e Cobertura do Painel
+
+Extraímos via API do FRED as séries mensais harmonizadas da **OCDE (*Main Economic Indicators*, MEI)** de variação percentual mensal dessazonalizada para o Brasil e **39 países candidatos** (40 séries no total). A série padrão da indústria geral (`PRINTO01GPSAM`) cobre a produção total da indústria excluindo construção civil (ISIC Rev. 4, Seções B + C + D). Para países sem essa série mensal disponível no FRED (África do Sul e Indonésia), coletou-se a série de manufatura total (`PRMNTO01GPSAM`, Seção C); para a Costa Rica, a série disponível inclui construção civil (`CRIPRINTO02GPSAM`).
+
+```{r}
+#| cache: true
+#| message: false
+#| warning: false
+
+if (!fredr_has_key()) {
+  if (file.exists("./../dados/.env")) {
+    dotenv::load_dot_env(file = "./../dados/.env")
+  } else if (file.exists("./dados/.env")) {
+    dotenv::load_dot_env(file = "./dados/.env")
+  }
+  fredr_set_key(Sys.getenv("FRED_API_KEY"))
+}
+
+paises_ids <- c(
+  "Brasil"        = "BRAPRINTO01GPSAM", # Unidade tratada
+  "Chile"         = "CHLPRINTO01GPSAM",
+  "Colombia"      = "COLPRINTO01GPSAM",
+  "Costa_Rica"    = "CRIPRINTO02GPSAM",
+  "Mexico"        = "MEXPRINTO01GPSAM",
+  "Canada"        = "CANPRINTO01GPSAM",
+  "EUA"           = "USAPRINTO01GPSAM",
+  "Alemanha"      = "DEUPRINTO01GPSAM",
+  "Austria"       = "AUTPRINTO01GPSAM",
+  "Belgica"       = "BELPRINTO01GPSAM",
+  "Dinamarca"     = "DNKPRINTO01GPSAM",
+  "Espanha"       = "ESPPRINTO01GPSAM",
+  "Finlandia"     = "FINPRINTO01GPSAM",
+  "Franca"        = "FRAPRINTO01GPSAM",
+  "Grecia"        = "GRCPRINTO01GPSAM",
+  "Holanda"       = "NLDPRINTO01GPSAM",
+  "Irlanda"       = "IRLPRINTO01GPSAM",
+  "Islandia"      = "ISLPRINTO01GPSAM",
+  "Italia"        = "ITAPRINTO01GPSAM",
+  "Luxemburgo"    = "LUXPRINTO01GPSAM",
+  "Noruega"       = "NORPRINTO01GPSAM",
+  "Portugal"      = "PRTPRINTO01GPSAM",
+  "Reino_Unido"   = "GBRPRINTO01GPSAM",
+  "Suecia"        = "SWEPRINTO01GPSAM",
+  "Eslovaquia"    = "SVKPRINTO01GPSAM",
+  "Eslovenia"     = "SVNPRINTO01GPSAM",
+  "Estonia"       = "ESTPRINTO01GPSAM",
+  "Hungria"       = "HUNPRINTO01GPSAM",
+  "Letonia"       = "LVAPRINTO01GPSAM",
+  "Lituania"      = "LTUPRINTO01GPSAM",
+  "Polonia"       = "POLPRINTO01GPSAM",
+  "Rep_Tcheca"    = "CZEPRINTO01GPSAM",
+  "Russia"        = "RUSPRINTO01GPSAM",
+  "Coreia_do_Sul" = "KORPRINTO01GPSAM",
+  "India"         = "INDPRINTO01GPSAM",
+  "Indonesia"     = "IDNPRMNTO01GPSAM",
+  "Israel"        = "ISRPRINTO01GPSAM",
+  "Japao"         = "JPNPRINTO01GPSAM",
+  "Turquia"       = "TURPRINTO01GPSAM",
+  "Africa_do_Sul" = "ZAFPRMNTO01GPSAM"
+)
+
+painel_bruto <- map_dfr(
+  paises_ids,
+  ~ fredr(series_id = .x, observation_start = data_ini),
+  .id = "pais"
+) %>%
+  filter(!is.na(value))
+
+datas <- seq(data_ini, data_fim, by = "month")
+n_meses_esperado <- length(datas)
+
+cobertura <- painel_bruto %>%
+  filter(date >= data_ini, date <= data_fim) %>%
+  group_by(pais) %>%
+  summarise(
+    n_obs    = n_distinct(date),
+    data_min = min(date),
+    data_max = max(date),
+    .groups  = "drop"
+  )
+
+paises_com_gap <- cobertura %>%
+  filter(n_obs < n_meses_esperado) %>%
+  pull(pais)
+stopifnot(!"Brasil" %in% paises_com_gap)
+
+painel_preparado <- painel_bruto %>%
+  filter(!pais %in% paises_com_gap, date >= data_ini, date <= data_fim) %>%
+  arrange(pais, date) %>%
+  group_by(pais) %>%
+  mutate(
+    mes_id       = id(date),
+    indice_bruto = 100 * cumprod(1 + value / 100),
+    base_pre     = mean(indice_bruto[mes_id <= t_pre], na.rm = TRUE),
+    value_norm   = 100 * indice_bruto / base_pre
+  ) %>%
+  ungroup() %>%
+  drop_na(value_norm)
+
+stopifnot(
+  t_tratamento == 148,
+  n_distinct(painel_preparado$mes_id) == n_meses_esperado,
+  all(count(painel_preparado, pais)$n == n_meses_esperado)
+)
+```
+
+O filtro de integridade temporal exige cobertura completa nos 216 meses entre janeiro de 2002 e dezembro de 2019. Dos 39 candidatos iniciais, apenas a **Islândia** apresentou descontinuidade na série (interrompida em fevereiro de 2018, com 194 observações válidas), restando **38 países candidatos** com painel perfeitamente balanceado.
+
+```{r}
+knitr::kable(
+  cobertura %>%
+    filter(n_obs < n_meses_esperado) %>%
+    mutate(
+      pais     = coalesce(nomes_paises_pt_all[pais], pais),
+      data_min = format(data_min, "%m/%Y"),
+      data_max = format(data_max, "%m/%Y"),
+      status   = paste0("Excluído por lacuna temporal (", n_obs, " de ", n_meses_esperado, " meses)")
+    ),
+  format    = "latex",
+  booktabs  = TRUE,
+  position  = "H",
+  col.names = c("País", "Obs. Válidas", "Data Inicial", "Data Final", "Decisão Metodológica"),
+  caption   = "Unidades Excluídas por Lacuna Temporal no Horizonte 2002–2019"
+)
+```
+
+{{< pagebreak >}}
+
+## Painel Descritivo Estritamente Pré-Tratamento (Jan./2002–Mar./2014)
+
+Para evitar qualquer contaminação da etapa descritiva por desfechos pós-intervenção, a tabela a seguir reporta exclusivamente estatísticas calculadas sobre o **período pré-tratamento** (jan./2002–mar./2014, 147 meses) para o Brasil e os **38 candidatos balanceados**. Além da correlação e do desvio-padrão do índice em nível, incluímos a correlação das **taxas mensais de crescimento** ($r_{\Delta}$), a correlação das **séries destendenciadas linearmente** ($r_{\text{detrend}}$) e o desvio-padrão das variações mensais ($\sigma_{\Delta}$), pois correlações em nível de séries não estacionárias refletem em grande medida tendências seculares comuns — como ilustra a Eslováquia ($r_{\text{nível}} = 0{,}890$ e $\sigma_{\text{nível}} = 32{,}97$, porém $r_{\Delta} = 0{,}099$) frente ao Canadá ($r_{\text{nível}} = -0{,}189$, porém $r_{\Delta} = 0{,}245$).
+
+```{r}
+#| results: asis
+
+bra_df_pre <- painel_preparado %>%
+  filter(pais == "Brasil", mes_id <= t_pre) %>%
+  arrange(mes_id)
+bra_lvl_pre <- bra_df_pre$value_norm
+bra_gr_pre  <- bra_df_pre$value
+bra_det_pre <- residuals(lm(bra_lvl_pre ~ bra_df_pre$mes_id))
+
+tabela_diagnostico <- painel_preparado %>%
+  filter(mes_id <= t_pre) %>%
+  arrange(pais, mes_id) %>%
+  group_by(pais) %>%
+  summarise(
+    r_taxa       = round(cor(value, bra_gr_pre), 3),
+    r_detrend    = round(cor(residuals(lm(value_norm ~ mes_id)), bra_det_pre), 3),
+    r_nivel      = round(cor(value_norm, bra_lvl_pre), 3),
+    sd_taxa      = round(sd(value), 2),
+    sd_nivel     = round(sd(value_norm), 2),
+    idx_mar_2014 = round(value_norm[mes_id == t_pre], 1),
+    min_pre      = round(min(value_norm), 1),
+    max_pre      = round(max(value_norm), 1),
+    .groups      = "drop"
+  ) %>%
+  arrange(desc(r_taxa))
+
+bra_mar_2014 <- tabela_diagnostico %>% filter(pais == "Brasil") %>% pull(idx_mar_2014)
+
+tabela_diag_fmt <- tabela_diagnostico %>%
+  transmute(
+    pais         = coalesce(nomes_paises_pt_all[pais], gsub("_", " ", pais)),
+    r_taxa       = fmt_br(r_taxa, 3),
+    r_detrend    = fmt_br(r_detrend, 3),
+    r_nivel      = fmt_br(r_nivel, 3),
+    sd_taxa      = fmt_br(sd_taxa, 2),
+    sd_nivel     = fmt_br(sd_nivel, 2),
+    idx_mar_2014 = fmt_br(idx_mar_2014, 1),
+    min_pre      = fmt_br(min_pre, 1),
+    max_pre      = fmt_br(max_pre, 1)
+  )
+
+tab_tex <- knitr::kable(
+  tabela_diag_fmt,
+  format    = "latex",
+  booktabs  = TRUE,
+  position  = "H",
+  align     = c("l", "r", "r", "r", "r", "r", "r", "r", "r"),
+  linesep   = "",
+  col.names = c("País", "$r_{\\Delta}$", "$r_{\\text{detrend}}$", "$r_{\\text{nível}}$",
+                "$\\sigma_{\\Delta}$", "$\\sigma_{\\text{nível}}$", "Índ. Mar/14", "Mín. Pré", "Máx. Pré"),
+  escape    = FALSE,
+  caption   = "Estatísticas Descritivas Estritamente Pré-Tratamento (Jan./2002–Mar./2014, 39 Unidades Balanceadas)"
+)
+
+tab_tex <- sub(
+  "\\begin{table}[H]",
+  "\\begin{table}[H]\\footnotesize\\setlength{\\tabcolsep}{4.5pt}\\renewcommand{\\arraystretch}{0.90}",
+  tab_tex,
+  fixed = TRUE
+)
+
+cat(tab_tex, "\n")
+```
+
+Note-se que, como a base 100 representa a **média do período pré-tratamento (jan./2002–mar./2014)**, o índice do Brasil imediatamente antes do choque (mar./2014) situava-se em **`r fmt_br(bra_mar_2014, 1)`** (cerca de 8% acima dessa média histórica de 12 anos).
+
+## Seleção do *Donor Pool* por Critérios Estritamente Pré-Tratamento e de Mensuração
+
+A literatura sobre Controle Sintético alerta contra dois riscos opostos: de um lado, a inclusão de unidades com erros contábeis graves ou choques institucionais não cíclicos pode distorcer o contrafactual (Abadie, 2021, p. 409); de outro, a poda guiada por resultados observados após a intervenção abre margem para *cherry picking* e reduz o poder do teste de permutação ao encolher o número $J$ de placebos (Ferman, Pinto & Possebom, 2020, pp. 512–515). Para evitar qualquer seleção *post-hoc*, adotamos aqui uma depuração sequencial estritamente baseada em **homogeneidade de mensuração, integridade contábil e choques institucionais/geopolíticos exógenos prévios ou simultâneos ao início de 2014**, sem utilizar variações pós-2014 como critério de corte:
+
+1.  **Homogeneidade de escopo setorial (`PRINTO01`, Painel `PRINTO01` Completo,** $J = 35$): Excluem-se as três unidades balanceadas cuja cobertura setorial diverge da Indústria Geral ex-construção (ISIC Rev. 4, Seções B + C + D): **Costa Rica** (série inclui construção civil, Seção F), **Indonésia** e **África do Sul** (séries restritas à indústria de transformação, Seção C).
+
+2.  **Integridade contábil e estatística (Painel Amplo sem Irlanda,** $J = 34$): Exclui-se a **Irlanda**, cuja série industrial sofreu distorção contábil extrema após a adoção das normas SNA 2008 / ESA 2010 interagindo com operações de *contract manufacturing* e realocação de cerca de € 250–300 bilhões em ativos de Propriedade Intelectual (FitzGerald, 2018, pp. 9–11, 16–21; Krugman, 2016), levando o índice irlandês a um salto anômalo de $+36{,}2\%$ entre mar./2014 ($117{,}3$) e dez./2016 ($159{,}8$), atingindo o pico de $212{,}3$ em out./2019.
+
+3.  **Ausência de distorções estruturais extremas e choques geopolíticos/institucionais agudos (Painel Principal,** $J = 31$): A partir do Painel Amplo sem Irlanda, removem-se três economias com rupturas institucionais ou estrutura produtiva não fabril incompatível com o exercício:
+
+    - **Luxemburgo:** economia fortemente centrada em serviços financeiros e sedes corporativas (cerca de 81% do valor adicionado segundo dados do Banco Mundial/OCDE), com base industrial diminuta e alta volatilidade mensal ($\sigma_{\Delta} = 3{,}49$).
+
+    - **Turquia:** país submetido a deslizamento institucional contínuo já no período pré-2014, com erosão de agências reguladoras, pressões sobre a autoridade monetária e fragilidade externa documentadas a partir de 2007–2011 (Acemoglu & Ucer, 2015, pp. 10–12, 15–17).
+
+    - **Rússia:** submetida a choque geopolítico e regime de sanções financeiras internacionais desencadeado em março de 2014 (crise da Crimeia), imediatamente às vésperas da janela pós-tratamento.
+
+**Unidades preservadas no Painel Principal (**$J = 31$) e testes de sensibilidade: Diferentemente de podas excessivamente restritivas, **não** excluímos do modelo principal:
+
+- **Exportadores de petróleo e commodities (Canadá, Colômbia, Noruega e Chile):** o colapso dos preços do petróleo e das commodities em 2014–2015 (Baffes et al., 2015; Baumeister & Kilian, 2016) também atingiu a economia e a indústria extrativa brasileiras.
+
+- **Periferia da zona do euro (Grécia, Espanha, Portugal e Itália) e Holanda:** mantêm-se tanto os epicentros da crise soberana de 2010–2013 (Lane, 2012) quanto a Holanda, cujo corte compulsório na extração de gás natural de Groningen foi anunciado em janeiro de 2014 por sismicidade induzida, afetando especificamente o segmento extrativo enquanto a indústria total variou $+5{,}1\%$ entre mar./2014 e dez./2016 (van der Voort & Vanclay, 2015, pp. 1–6).
+
+- **Leste Europeu, Bálticos, Ásia e países com** $r_{\text{nível}} < 0$: a restrição de pesos não negativos no simplex atribui peso nulo a séries sem aderência à trajetória brasileira sem reduzir artificialmente $J$.
+
+Na Seção 5, testamos explicitamente a exclusão dos exportadores de petróleo (**Painel sem Exportadores de Petróleo**, $J=28$), a exclusão conjunta da periferia europeia e da Holanda (**Painel sem Periferia do Euro**, $J=27$, e **Painel sem GIPS e Holanda**, $J=26$) e os conjuntos restritos (**Painel Restrito**, $J=6$, e **Painel Restrito + Ásia**, $J=8$), verificando a estabilidade das conclusões.
+
+```{r}
+all_balanced <- unique(painel_preparado$pais)
+non_printo01 <- c("Brasil", "Costa_Rica", "Indonesia", "Africa_do_Sul")
+
+pool_A <- setdiff(all_balanced, non_printo01)                           # J = 35
+pool_B <- setdiff(pool_A, "Irlanda")                                   # J = 34
+pool_C <- setdiff(pool_B, c("Luxemburgo", "Russia", "Turquia"))        # J = 31 (Principal)
+pool_D <- setdiff(pool_C, c("Canada", "Colombia", "Noruega"))          # J = 28
+gips   <- c("Grecia", "Espanha", "Portugal", "Italia")
+pool_C_sem_GIPS     <- setdiff(pool_C, gips)                           # J = 27
+pool_C_sem_GIPS_NLD <- setdiff(pool_C_sem_GIPS, "Holanda")             # J = 26
+pool_E6 <- c("Chile", "Mexico", "Alemanha", "Austria", "Belgica", "EUA") # J = 6
+pool_E8 <- c(pool_E6, "Coreia_do_Sul", "Japao")                        # J = 8
+```
+
+{{< pagebreak >}}
+
+# Ajuste e Resultados do Modelo Principal ($J = 31$)
+
+## Formulação Convexa Global ($\mathbf{V} = \mathbf{I}_{147}$)
+
+Na formulação canônica de otimização aninhada, os pesos $\mathbf{W}^*(\mathbf{V})$ resolvem $\min_{\mathbf{W} \in \Delta^J} (\mathbf{X}_1 - \mathbf{X}_0\mathbf{W})'\mathbf{V}(\mathbf{X}_1 - \mathbf{X}_0\mathbf{W})$ enquanto a matriz diagonal $\mathbf{V}$ é escolhida em um segundo nível não convexo para minimizar o erro quadrático médio pré-tratamento. Como não utilizamos covariáveis estruturais externas e o histórico mensal pré-intervenção é longo ($T_0 = 147$ meses), Ferman, Pinto & Possebom (2020, Seção 3, pp. 516–522) demonstram que a escolha discricionária de agregações ou janelas de preditores pode introduzir *specification searching* e instabilidade numérica na otimização de $\mathbf{V}$ (ver Apêndice A.1 para evidência de ótimo local na especificação com seis janelas).
+
+Adotamos, portanto, como **especificação principal** o estimador que utiliza **todos os 147 meses pré-tratamento (jan./2002–mar./2014)** com matriz de ponderação identidade ($\mathbf{V} = \mathbf{I}_{147}$), o que converte o problema em uma **otimização quadrática estritamente convexa e globalmente única**:
+
+$$\mathbf{W}^* = \arg\min_{\mathbf{W} \in \Delta^J} \frac{1}{T_0} \sum_{t=1}^{T_0} \left(Y_{1t} - \sum_{j=2}^{J+1} w_j Y_{jt}\right)^2, \qquad w_j \ge 0,\ \sum_{j=2}^{J+1} w_j = 1.$$
+
+Na Seção 5, confrontamos essa especificação com médias anuais, janelas macroeconômicas (com $\mathbf{V} = \mathbf{I}$ e com $\mathbf{V}^*$ otimizada por *multi-start*) e a versão penalizada de Abadie & L'Hour (2021).
+
+```{r}
+#| cache: true
+#| message: false
+#| warning: false
+
+set.seed(23)
+mod_C <- run_scm_panel(painel_preparado, "Brasil", pool_C, t_pre, "all_147", "identity")
+df_synth <- mod_C$traj
+```
+
+## Diagnóstico do Ajuste Pré-Tratamento
+
+Como todas as séries foram normalizadas para média pré-tratamento igual a 100 e os pesos somam 1, o **viés médio global no período pré-intervenção é identicamente nulo por construção** ($\frac{1}{T_0}\sum_{t \le T_0} (Y_{1t} - \hat{Y}^N_{1t}) = 0{,}0000$), não devendo ser interpretado como evidência independente de ajuste.
+
+Para avaliar efetivamente a aderência histórica do contrafactual, reportamos o balanço em seis subperíodos do ciclo econômico brasileiro, a raiz do erro quadrático médio de previsão ($\text{RMSPE}_{\text{pré}}$) global e nos últimos 24 meses pré-choque, e os **vieses parciais por subperíodo** (incluindo 2002–2007, 2008–2011, os últimos 24 meses e a janela de 27 meses jan./2012–mar./2014).
+
+```{r}
+#| results: asis
+
+mat_wide_C <- painel_preparado %>%
+  filter(pais %in% c("Brasil", pool_C)) %>%
+  select(mes_id, date, pais, value_norm) %>%
+  pivot_wider(names_from = pais, values_from = value_norm) %>%
+  arrange(mes_id)
+
+janelas_bal <- list(
+  "2002–2004 (Retomada pós-crise)"   = year(mat_wide_C$date) %in% 2002:2004,
+  "2005–2007 (Superciclo)"           = year(mat_wide_C$date) %in% 2005:2007,
+  "2008–2009 (Crise Subprime)"       = year(mat_wide_C$date) %in% 2008:2009,
+  "2010–2011 (Estímulos)"            = year(mat_wide_C$date) %in% 2010:2011,
+  "2012 (Início da NME)"             = year(mat_wide_C$date) == 2012,
+  "2013–Mar/2014 (Pré-recessão)"     = year(mat_wide_C$date) >= 2013 & mat_wide_C$mes_id <= t_pre
+)
+
+tab_balanco <- imap_dfr(janelas_bal, function(idx, nome_j) {
+  sub_traj <- df_synth %>% filter(idx)
+  sub_don  <- mat_wide_C %>% filter(idx) %>% select(all_of(pool_C))
+  tibble(
+    Subperiodo = nome_j,
+    Real       = fmt_br(mean(sub_traj$real_y), 2),
+    Sintetico  = fmt_br(mean(sub_traj$synth_y), 2),
+    Media_Don  = fmt_br(mean(as.matrix(sub_don)), 2)
+  )
+})
+
+knitr::kable(
+  tab_balanco,
+  format    = "latex",
+  booktabs  = TRUE,
+  position  = "H",
+  align     = c("l", "r", "r", "r"),
+  col.names = c("Subperíodo Pré-Tratamento", "Brasil Real", "Brasil Sintético", "Média Simples (Doadores)"),
+  caption   = "Balanço do Contrafactual por Subperíodos Pré-Intervenção (Painel Principal, J = 31)"
+)
+
+df_pre_C <- df_synth %>% filter(mes_id <= t_pre)
+rmspe_pre_C  <- sqrt(mean(df_pre_C$gap^2))
+rmspe_24m_C  <- sqrt(mean(tail(df_pre_C$gap, 24)^2))
+vies_02_07_C <- mean(df_pre_C$gap[year(df_pre_C$date) <= 2007])
+vies_08_11_C <- mean(df_pre_C$gap[year(df_pre_C$date) %in% 2008:2011])
+vies_24m_C   <- mean(tail(df_pre_C$gap, 24))
+vies_27m_C   <- mean(df_pre_C$gap[df_pre_C$date >= as.Date("2012-01-01")])
+
+diag_tbl_C <- tibble(
+  RMSPE_Tot = fmt_br(rmspe_pre_C, 2),
+  RMSPE_24m = fmt_br(rmspe_24m_C, 2),
+  Vies_0207 = fmt_br(vies_02_07_C, 2),
+  Vies_0811 = fmt_br(vies_08_11_C, 2),
+  Vies_24m  = fmt_br(vies_24m_C, 2),
+  Vies_27m  = fmt_br(vies_27m_C, 2)
+)
+
+knitr::kable(
+  diag_tbl_C,
+  format    = "latex",
+  booktabs  = TRUE,
+  escape    = FALSE,
+  position  = "H",
+  align     = rep("r", 6),
+  col.names = c(
+    "\\makecell[r]{\\textbf{RMSPE Pré}\\\\(147m)}",
+    "\\makecell[r]{\\textbf{RMSPE Pré}\\\\(Últ. 24m)}",
+    "\\makecell[r]{\\textbf{Viés}\\\\(2002–07)}",
+    "\\makecell[r]{\\textbf{Viés}\\\\(2008–11)}",
+    "\\makecell[r]{\\textbf{Viés}\\\\(Últ. 24m)}",
+    "\\makecell[r]{\\textbf{Viés}\\\\(2012–Mar/14)}"
+  ),
+  caption = "Métricas de Ajuste Pré-Intervenção (Painel Principal, V = I)"
+)
+```
+
+{{< pagebreak >}}
+
+## Pesos Ótimos Atribuídos aos Doadores
+
+```{r}
+#| results: asis
+
+pesos_pos_C <- tibble(
+  unit = names(mod_C$w),
+  weight = as.numeric(mod_C$w)
+) %>%
+  filter(weight > 0.001) %>%
+  arrange(desc(weight))
+
+n_zero_C <- length(pool_C) - nrow(pesos_pos_C)
+
+knitr::kable(
+  pesos_pos_C %>%
+    transmute(
+      Pais = coalesce(nomes_paises_pt_all[unit], unit),
+      Peso = fmt_br(weight, 4)
+    ),
+  format    = "latex",
+  booktabs  = TRUE,
+  escape    = FALSE,
+  position  = "H",
+  align     = c("l", "r"),
+  col.names = c("\\textbf{País Doador}", "\\textbf{Peso ($W^*$ > 0,001)}"),
+  caption   = paste0("Pesos Ótimos no Painel Principal (os demais ", n_zero_C, " doadores receberam peso inferior a 0,001)")
+)
+```
+
+O contrafactual sintético no Painel Principal alcança $\text{RMSPE}_{\text{pré}} =$ **`r fmt_br(rmspe_pre_C, 2)`** nos 147 meses pré-intervenção ($\text{RMSPE}_{\text{24m}} =$ **`r fmt_br(rmspe_24m_C, 2)`** nos dois anos anteriores ao choque), com vieses moderados nos subperíodos (`r fmt_br(vies_02_07_C, 2)` em 2002–2007, +`r fmt_br(vies_08_11_C, 2)` em 2008–2011 e `r fmt_br(vies_24m_C, 2)` nos últimos 24 meses).
+
+Apesar de dispor de 31 candidatos, a projeção no simplex permanece esparsa: seis economias concentram quase todo o peso — **Holanda (`r fmt_br(100*mod_C$w["Holanda"], 1)`%)**, **Coreia do Sul (`r fmt_br(100*mod_C$w["Coreia_do_Sul"], 1)`%)**, **Índia (`r fmt_br(100*mod_C$w["India"], 1)`%)**, **Grécia (`r fmt_br(100*mod_C$w["Grecia"], 1)`%)**, **Japão (`r fmt_br(100*mod_C$w["Japao"], 1)`%)** e **Portugal (`r fmt_br(100*mod_C$w["Portugal"], 1)`%)**.
+
+**Transparência sobre composição de pesos e potencial viés de interpolação:** Do ponto de vista estrutural, essa combinação equilibra economias asiáticas com forte dinamismo industrial pré-2014 (Índia e Coreia do Sul, que terminam mar./2014 em torno de 130–131 pontos) e economias europeias estagnadas ou em consolidação pós-crise soberana (Holanda, Grécia e Portugal).
+
+Conforme enfatizado por Abadie (2021, pp. 401, 409), combinar unidades em regimes muito distantes do tratado pode introduzir **viés de interpolação** se os fatores latentes não forem lineares; ademais, o modelo apoia-se exclusivamente na trajetória da variável de resultado sem covariáveis estruturais externas. Por essa razão, na Seção 4.5 (LOO) e na Seção 5, verificamos explicitamente que o resultado não é impulsionado por Holanda ou Grécia (na verdade, excluí-las *amplia* a perda estimada do Brasil, tornando o Painel Principal conservador) e confirmamos sua estabilidade sob o **Controle Sintético Penalizado** de Abadie & L'Hour (2021), que restringe a distância par-a-par entre os doadores selecionados e o Brasil.
+
+## Trajetória: Brasil Real vs. Brasil Sintético
+
+```{r}
+#| fig-width: 10
+#| fig-height: 5.2
+
+df_pos_rec <- df_synth %>% filter(mes_id >= t_tratamento & mes_id <= t_rec_end)
+df_pos_per <- df_synth %>% filter(mes_id >= t_rec_end & mes_id <= t_end)
+
+ggplot(df_synth) +
+  annotate("rect", xmin = data_intervencao, xmax = as.Date("2016-12-01"),
+           ymin = -Inf, ymax = Inf, fill = "#fef3c7", alpha = 0.55) +
+  annotate("rect", xmin = as.Date("2016-12-01"), xmax = data_fim,
+           ymin = -Inf, ymax = Inf, fill = "#e5e7eb", alpha = 0.35) +
+  geom_ribbon(data = df_pos_rec, aes(x = date, ymin = real_y, ymax = synth_y,
+              fill = "Déficit Causal Principal (Abr/2014–Dez/2016)"), alpha = 0.25) +
+  geom_ribbon(data = df_pos_per, aes(x = date, ymin = real_y, ymax = synth_y,
+              fill = "Persistência Descritiva (2017–2019)"), alpha = 0.18) +
+  geom_hline(yintercept = 100, linetype = "dotted", color = "gray50", linewidth = 0.6) +
+  geom_line(aes(x = date, y = synth_y, color = "Brasil Sintético (Painel Principal, J = 31)"), linewidth = 1.15) +
+  geom_line(aes(x = date, y = real_y,  color = "Brasil Real"), linewidth = 1.25) +
+  geom_vline(xintercept = data_intervencao, linetype = "dashed", color = "gray20", linewidth = 0.7) +
+  geom_vline(xintercept = as.Date("2016-12-01"), linetype = "dashed", color = "gray45", linewidth = 0.6) +
+  annotate("text", x = as.Date("2015-08-01"), y = 127,
+           label = "Grande Recessão\n(Abr/2014–Dez/2016)", fontface = "bold", size = 3.1, color = "#92400e", lineheight = 0.95) +
+  annotate("text", x = as.Date("2018-06-01"), y = 127,
+           label = "Persistência\n(2017–2019)", fontface = "italic", size = 3.1, color = "gray30", lineheight = 0.95) +
+  scale_color_manual(values = c("Brasil Real" = "#009B3A", "Brasil Sintético (Painel Principal, J = 31)" = "#1B4965")) +
+  scale_fill_manual(values  = c(
+    "Déficit Causal Principal (Abr/2014–Dez/2016)" = "#D97706",
+    "Persistência Descritiva (2017–2019)"           = "#6b7280"
+  )) +
+  scale_x_date(date_breaks = "2 years", date_labels = "%Y", expand = c(0.01, 0.01)) +
+  coord_cartesian(ylim = c(NA, 132)) +
+  labs(
+    title    = "Produção Industrial: Brasil Real vs. Brasil Sintético (Painel Principal, J = 31, V = I)",
+    subtitle = "Avaliação causal principal até Dez/2016 (âmbar) e trajetória de persistência em 2017–2019 (cinza).",
+    x = NULL, y = "Índice (Média Jan/2002–Mar/2014 = 100)", color = NULL, fill = NULL
+  ) +
+  theme_minimal(base_size = 10.5) +
+  theme(
+    legend.position  = "top",
+    panel.grid.minor = element_blank(),
+    plot.title       = element_text(face = "bold", size = 12.5),
+    plot.subtitle    = element_text(size = 9.8, color = "gray35")
+  ) +
+  guides(color = guide_legend(nrow = 1), fill = guide_legend(nrow = 1))
+```
+
+{{< pagebreak >}}
+
+## Hiato Estimado ($\hat{\tau}_{1t} = Y_{1t} - \hat{Y}^{N}_{1t}$)
+
+```{r}
+#| fig-width: 10
+#| fig-height: 3.6
+
+ggplot(df_synth) +
+  annotate("rect", xmin = data_intervencao, xmax = as.Date("2016-12-01"),
+           ymin = -Inf, ymax = Inf, fill = "#fef3c7", alpha = 0.55) +
+  annotate("rect", xmin = as.Date("2016-12-01"), xmax = data_fim,
+           ymin = -Inf, ymax = Inf, fill = "#e5e7eb", alpha = 0.35) +
+  geom_area(aes(x = date, y = pmin(0, gap)), fill = "#D97706", alpha = 0.25) +
+  geom_line(aes(x = date, y = gap), color = "#b22222", linewidth = 1.1) +
+  geom_hline(yintercept = 0, linetype = "solid", color = "gray30", linewidth = 0.6) +
+  geom_vline(xintercept = data_intervencao, linetype = "dashed", color = "gray20", linewidth = 0.7) +
+  geom_vline(xintercept = as.Date("2016-12-01"), linetype = "dashed", color = "gray45", linewidth = 0.6) +
+  annotate("text", x = as.Date("2015-08-01"), y = 5.2, label = "Grande Recessão\n(2014–2016)",
+           fontface = "bold", size = 2.8, color = "#92400e", lineheight = 0.92) +
+  annotate("text", x = as.Date("2018-06-01"), y = 5.2, label = "Persistência\n(2017–2019)",
+           fontface = "italic", size = 2.8, color = "gray30", lineheight = 0.92) +
+  scale_x_date(date_breaks = "2 years", date_labels = "%Y", expand = c(0.01, 0.01)) +
+  coord_cartesian(ylim = c(NA, 8.8)) +
+  labs(
+    title    = "Hiato Estimado na Produção Industrial Brasileira (Real - Sintético)",
+    subtitle = "Déficit mensal em pontos de índice (média Jan/2002–Mar/2014 = 100).",
+    x = NULL, y = "Hiato Estimado (Pontos de Índice)"
+  ) +
+  theme_minimal(base_size = 10.5) +
+  theme(
+    panel.grid.minor = element_blank(),
+    plot.title       = element_text(face = "bold", size = 12.5),
+    plot.subtitle    = element_text(size = 9.8, color = "gray35")
+  )
+```
+
+```{r}
+#| results: asis
+
+df_impacto <- df_synth %>%
+  filter(mes_id >= t_tratamento) %>%
+  mutate(
+    fase = factor(
+      if_else(mes_id <= t_rec_end,
+              "Recessão — Principal (Abr/2014–Dez/2016)",
+              "Pós-Recessão — Persistência (2017–2019)"),
+      levels = c("Recessão — Principal (Abr/2014–Dez/2016)",
+                 "Pós-Recessão — Persistência (2017–2019)")
+    )
+  )
+
+sum_fase <- function(d, nome) {
+  tibble(
+    Fase                   = nome,
+    Meses                  = n_distinct(d$mes_id),
+    Perda_Media_Pontos     = mean(d$gap),
+    Perda_Media_Percentual = mean(d$gap_pct),
+    Perda_Maxima_Vale      = min(d$gap),
+    Perda_Acumulada_Pontos = sum(d$gap)
+  )
+}
+
+tab_imp_num <- bind_rows(
+  sum_fase(filter(df_impacto, mes_id <= t_rec_end), "Recessão (Abr/2014–Dez/2016)"),
+  sum_fase(filter(df_impacto, mes_id > t_rec_end),  "Persistência (Jan/2017–Dez/2019)"),
+  sum_fase(df_impacto,                              "Total (Abr/2014–Dez/2019)")
+)
+
+imp_14_16 <- tab_imp_num %>% slice(1)
+imp_17_19 <- tab_imp_num %>% slice(2)
+imp_tot   <- tab_imp_num %>% slice(3)
+
+tabela_impacto <- tab_imp_num %>%
+  mutate(
+    across(c(Perda_Media_Pontos, Perda_Media_Percentual, Perda_Maxima_Vale, Perda_Acumulada_Pontos),
+           ~ fmt_br(.x, 2)),
+    Meses = as.character(Meses)
+  ) %>%
+  mutate(across(everything(), ~ if_else(row_number() == 1, paste0("\\textbf{", .x, "}"), .x)))
+
+tex_imp <- knitr::kable(
+  tabela_impacto,
+  format    = "latex",
+  booktabs  = TRUE,
+  escape    = FALSE,
+  position  = "H",
+  align     = c("l", "r", "r", "r", "r", "r"),
+  linesep   = c("", "\\midrule", ""),
+  col.names = c(
+    "\\textbf{Horizonte}",
+    "\\textbf{Meses}",
+    "\\makecell[r]{\\textbf{Hiato Médio}\\\\(pts)}",
+    "\\makecell[r]{\\textbf{Hiato Rel.}\\\\(\\%)}",
+    "\\makecell[r]{\\textbf{Vale}\\\\(pts)}",
+    "\\makecell[r]{\\textbf{Acumulado}\\\\(pts-mês)}"
+  ),
+  caption = "Magnitude do Hiato Estimado na Indústria Brasileira (Painel Principal, Média Jan/2002–Mar/2014 = 100)"
+)
+
+tex_imp <- sub(
+  "\\begin{table}[H]",
+  "\\begin{table}[H]\\footnotesize\\setlength{\\tabcolsep}{4.5pt}",
+  tex_imp,
+  fixed = TRUE
+)
+
+cat(tex_imp, "\n")
+```
+
+A coluna **Hiato Rel. (%)** reporta o descolamento percentual relativo médio em relação ao contrafactual sintético no respectivo horizonte, definido por $\frac{1}{T_1}\sum_{t} \left(\hat{\tau}_{1t}/\hat{Y}^N_{1t}\right) \times 100\%$ (e não uma taxa mensal de variação). Da mesma forma, os equivalentes em "meses de produção perdidos" referem-se sempre ao patamar médio pré-tratamento ($\text{jan./2002–mar./2014} = 100$).
+
+Durante os **33 meses da Grande Recessão Brasileira (abr./2014–dez./2016)** — nosso resultado causal principal —, a indústria brasileira operou, em média, **`r fmt_br(abs(imp_14_16$Perda_Media_Pontos), 2)` pontos de índice abaixo do contrafactual sintético**, correspondendo a um **hiato relativo médio de `r fmt_br(imp_14_16$Perda_Media_Percentual, 2)`%** frente ao Brasil Sintético, com vale de **`r fmt_br(imp_14_16$Perda_Maxima_Vale, 2)` pontos** e déficit acumulado de **`r fmt_br(imp_14_16$Perda_Acumulada_Pontos, 2)` pontos-mês** (equivalente a aproximadamente `r fmt_br(abs(imp_14_16$Perda_Acumulada_Pontos)/100, 1)` meses de produção média pré-tratamento perdidos).
+
+No triênio pós-recessão (**jan./2017–dez./2019**, 36 meses), tratado aqui como evidência descritiva de persistência e ausência de convergência, o hiato ampliou-se para **`r fmt_br(imp_17_19$Perda_Media_Pontos, 2)` pontos** (`r fmt_br(imp_17_19$Perda_Media_Percentual, 2)`% frente ao contrafactual), elevando o déficit acumulado nos 69 meses para **`r fmt_br(imp_tot$Perda_Acumulada_Pontos, 2)` pontos-mês** (cerca de `r fmt_br(abs(imp_tot$Perda_Acumulada_Pontos)/100, 1)` meses de produção no patamar médio 2002–mar./2014).
+
+Esse descolamento contínuo combina estagnação industrial doméstica, expansão das economias de controle e novos choques idiossincráticos no Brasil (greve dos caminhoneiros em mai./2018 e Brumadinho em jan./2019), exigindo a cautela causal já destacada.
+
+{{< pagebreak >}}
+
+# Inferência Causal e Testes de Validação
+
+Estruturamos a inferência causal em torno da janela principal da Grande Recessão (**abr./2014–dez./2016**, reportando também a janela estendida até 2019 para completude) por meio de três métodos complementares: (1) permutação no espaço de Abadie et al. (2010), (2) análise de sensibilidade de Firpo & Possebom (2018) e (3) inferência conformal baseada no tempo de Chernozhukov, Wüthrich & Zhu (2021), seguidos pelo placebo no tempo sem *look-ahead* e pela análise *leave-one-out*.
+
+## 1. Placebos no Espaço e Razão de MSPE (Painel Principal, $J = 31$)
+
+```{r}
+#| cache: true
+#| message: false
+#| warning: false
+
+set.seed(23)
+
+run_inspace_placebos <- function(painel, treated, donors, t_pre, t_rec_end, t_end) {
+  units <- c(treated, donors)
+  mat_w <- painel %>%
+    filter(pais %in% units) %>%
+    select(mes_id, pais, value_norm) %>%
+    pivot_wider(names_from = pais, values_from = value_norm) %>%
+    arrange(mes_id)
+
+  traj_list <- vector("list", length(units))
+  sig_list  <- vector("list", length(units))
+
+  for (idx in seq_along(units)) {
+    u <- units[idx]
+    d_o <- setdiff(units, u)
+    Z0 <- as.matrix(mat_w[, d_o, drop = FALSE])
+    Yu <- mat_w[[u]]
+    su <- solve_scm_qp(Yu[1:t_pre], Z0[1:t_pre, , drop = FALSE])
+    synth_u <- as.numeric(Z0 %*% su$w)
+    gu <- Yu - synth_u
+
+    mp   <- mean(gu[1:t_pre]^2)
+    m16  <- mean(gu[(t_pre + 1):t_rec_end]^2)
+    m19  <- mean(gu[(t_pre + 1):t_end]^2)
+    m16n <- mean(pmin(0, gu[(t_pre + 1):t_rec_end])^2)
+
+    traj_list[[idx]] <- tibble(
+      unit    = u,
+      type    = if_else(u == treated, "Brasil (Tratado)", "Doadores (Placebos)"),
+      mes_id  = mat_w$mes_id,
+      date    = data_ini %m+% months(mat_w$mes_id - 1),
+      gap     = gu
+    )
+    sig_list[[idx]] <- tibble(
+      unit         = u,
+      type         = if_else(u == treated, "Treated", "Donor"),
+      rmspe_pre    = sqrt(mp),
+      mspe_pre     = mp,
+      mspe_14_16   = m16,
+      mspe_14_19   = m19,
+      ratio_14_16  = m16 / mp,
+      ratio_14_19  = m19 / mp,
+      ratio_16_neg = m16n / mp,
+      gap_14_16    = mean(gu[(t_pre + 1):t_rec_end])
+    )
+  }
+
+  list(traj = bind_rows(traj_list), sig = bind_rows(sig_list))
+}
+
+perm_C <- run_inspace_placebos(painel_preparado, "Brasil", pool_C, t_pre, t_rec_end, t_end)
+perm_B <- run_inspace_placebos(painel_preparado, "Brasil", pool_B, t_pre, t_rec_end, t_end)
+```
+
+```{r}
+#| fig-width: 10
+#| fig-height: 4.5
+
+df_pl_C_plot <- perm_C$traj %>%
+  mutate(pais_pt = coalesce(nomes_paises_pt_all[unit], unit))
+
+ggplot(df_pl_C_plot) +
+  annotate("rect", xmin = data_intervencao, xmax = as.Date("2016-12-01"),
+           ymin = -Inf, ymax = Inf, fill = "#fef3c7", alpha = 0.5) +
+  geom_area(data = filter(df_pl_C_plot, unit == "Brasil", mes_id >= t_tratamento & mes_id <= t_rec_end),
+            aes(x = date, y = pmin(0, gap)), fill = "#D97706", alpha = 0.20) +
+  geom_line(data = filter(df_pl_C_plot, unit != "Brasil"),
+            aes(x = date, y = gap, group = unit, color = "Doadores (31 Placebos)"),
+            linewidth = 0.55, alpha = 0.55) +
+  geom_line(data = filter(df_pl_C_plot, unit == "Brasil"),
+            aes(x = date, y = gap, color = "Brasil (Tratado)"), linewidth = 1.3) +
+  geom_hline(yintercept = 0, linetype = "solid", color = "gray30", linewidth = 0.6) +
+  geom_vline(xintercept = data_intervencao, linetype = "dashed", color = "gray20", linewidth = 0.7) +
+  geom_vline(xintercept = as.Date("2016-12-01"), linetype = "dashed", color = "gray45", linewidth = 0.6) +
+  annotate("text", x = as.Date("2015-08-01"), y = 26, label = "2014–2016",
+           fontface = "bold", size = 3.2, color = "#92400e") +
+  scale_color_manual(values = c("Brasil (Tratado)" = "#b22222", "Doadores (31 Placebos)" = "gray60")) +
+  scale_x_date(date_breaks = "2 years", date_labels = "%Y", expand = c(0.01, 0.01)) +
+  labs(
+    title    = "Placebos no Espaço: Brasil vs. 31 Países do Painel Principal (V = I)",
+    subtitle = "Hiatos mensais estimados (Real - Sintético) para o Brasil (vermelho) e os 31 placebos (cinza).",
+    x = NULL, y = "Hiato (Pontos de Índice)", color = NULL
+  ) +
+  theme_minimal(base_size = 10.5) +
+  theme(
+    legend.position  = "top",
+    panel.grid.minor = element_blank(),
+    plot.title       = element_text(face = "bold", size = 12.5),
+    plot.subtitle    = element_text(size = 9.8, color = "gray35")
+  )
+```
+
+```{r}
+#| results: asis
+#| fig-width: 9.2
+#| fig-height: 4.3
+
+sig_C <- perm_C$sig %>%
+  arrange(desc(ratio_14_16)) %>%
+  mutate(
+    pais_pt = coalesce(nomes_paises_pt_all[unit], unit),
+    grupo   = if_else(type == "Treated", "Brasil (Tratado)", "Doadores (Placebos)"),
+    rank_16 = row_number(),
+    pval_16 = rank_16 / n()
+  )
+
+sig_bra_C <- sig_C %>% filter(type == "Treated") %>% slice(1)
+sig_2o_C  <- sig_C %>% filter(type != "Treated") %>% slice(1)
+sig_3o_C  <- sig_C %>% filter(type != "Treated") %>% slice(2)
+
+top10_C <- sig_C %>% slice(1:10) %>% mutate(pais_pt_f = factor(pais_pt, levels = rev(pais_pt)))
+
+ggplot(top10_C, aes(x = ratio_14_16, y = pais_pt_f, fill = grupo)) +
+  geom_col(width = 0.65) +
+  geom_text(aes(label = fmt_br(ratio_14_16, 2)), hjust = -0.15, size = 3.3, fontface = "bold", color = "gray20") +
+  scale_fill_manual(values = c("Brasil (Tratado)" = "#009B3A", "Doadores (Placebos)" = "#1B4965")) +
+  scale_x_continuous(expand = expansion(mult = c(0, 0.14))) +
+  labs(
+    title    = "Top 10 Maiores Razões de MSPE Pós / Pré-Intervenção (Abr/2014–Dez/2016, Painel Principal)",
+    subtitle = "Comparação direta da intensidade do descolamento na Grande Recessão frente ao ajuste pré-2014.",
+    x = "Razão de MSPE (Abr/2014–Dez/2016 sobre Jan/2002–Mar/2014)", y = NULL, fill = NULL
+  ) +
+  theme_minimal(base_size = 10.5) +
+  theme(
+    legend.position    = "top",
+    panel.grid.minor   = element_blank(),
+    panel.grid.major.y = element_blank(),
+    plot.title         = element_text(face = "bold", size = 12),
+    plot.subtitle      = element_text(size = 9.5, color = "gray35")
+  )
+
+tab_top10_C <- top10_C %>%
+  transmute(
+    Pais   = pais_pt,
+    Tipo   = if_else(type == "Treated", "Tratado", "Doador"),
+    Pre    = fmt_br(mspe_pre, 2),
+    Pos16  = fmt_br(mspe_14_16, 2),
+    Raz16  = fmt_br(ratio_14_16, 2),
+    Gap16  = fmt_br(gap_14_16, 2),
+    Raz19  = fmt_br(ratio_14_19, 2),
+    Rank16 = as.character(rank_16)
+  ) %>%
+  mutate(across(everything(), ~ if_else(row_number() == 1, paste0("\\textbf{", .x, "}"), .x)))
+
+knitr::kable(
+  tab_top10_C,
+  format    = "latex",
+  booktabs  = TRUE,
+  escape    = FALSE,
+  position  = "H",
+  align     = c("l", "l", "r", "r", "r", "r", "r", "c"),
+  linesep   = c("\\midrule", rep("", nrow(tab_top10_C) - 1)),
+  col.names = c(
+    "\\textbf{País}",
+    "\\textbf{Tipo}",
+    "\\makecell[r]{\\textbf{MSPE}\\\\Pré}",
+    "\\makecell[r]{\\textbf{MSPE}\\\\(14–16)}",
+    "\\makecell[r]{\\textbf{Razão}\\\\(14–16)}",
+    "\\makecell[r]{\\textbf{Hiato}\\\\(14–16)}",
+    "\\makecell[r]{\\textbf{Razão}\\\\(14–19)}",
+    "\\textbf{Rank}"
+  ),
+  caption = "Top 10 no Teste de Permutação de Fisher (Painel Principal, J = 31)"
+)
+
+# Resumo de cortes de ajuste pré-tratamento e teste unilateral negativo
+resumo_perm <- function(sig_df, nome_pool) {
+  bra_r <- sig_df$rmspe_pre[sig_df$type == "Treated"]
+  make_row <- function(sub_d, filtro_lbl) {
+    n_u <- nrow(sub_d)
+    rk16 <- rank(-sub_d$ratio_14_16, ties.method = "min")[sub_d$type == "Treated"]
+    rk19 <- rank(-sub_d$ratio_14_19, ties.method = "min")[sub_d$type == "Treated"]
+    rkn  <- rank(-sub_d$ratio_16_neg, ties.method = "min")[sub_d$type == "Treated"]
+    p16  <- rk16 / n_u
+    p19  <- rk19 / n_u
+    pn   <- rkn / n_u
+    phi05 <- if (p16 >= 0.05) 1.0 else (0.05 * (n_u - rk16)) / (0.95 * rk16)
+    phi10 <- if (p16 >= 0.10) 1.0 else (0.10 * (n_u - rk16)) / (0.90 * rk16)
+    tibble(
+      Pool = nome_pool, Filtro = filtro_lbl, N = n_u,
+      Rank16 = rk16, p16 = p16,
+      Rank19 = rk19, p19 = p19,
+      p_unilat = pn, phi05 = phi05, phi10 = phi10
+    )
+  }
+  bind_rows(
+    make_row(sig_df, "Todos os placebos"),
+    make_row(filter(sig_df, rmspe_pre <= 5 * bra_r), "$\\text{RMSPE}_{\\text{pré}} \\le 5\\times$"),
+    make_row(filter(sig_df, rmspe_pre <= 2 * bra_r), "$\\text{RMSPE}_{\\text{pré}} \\le 2\\times$")
+  )
+}
+
+tab_perm_filtros <- bind_rows(
+  resumo_perm(perm_C$sig, "Principal (J = 31)"),
+  resumo_perm(perm_B$sig, "Amplo s/ Irlanda (J = 34)")
+)
+
+tex_perm <- knitr::kable(
+  tab_perm_filtros %>%
+    transmute(
+      Pool, Filtro, N = as.character(N),
+      p16 = fmt_br(p16, 4),
+      p19 = fmt_br(p19, 4),
+      p_unilat = fmt_br(p_unilat, 4),
+      phi05 = fmt_br(phi05, 2),
+      phi10 = fmt_br(phi10, 2)
+    ),
+  format    = "latex",
+  booktabs  = TRUE,
+  escape    = FALSE,
+  position  = "H",
+  align     = c("l", "l", "r", "r", "r", "r", "r", "r"),
+  linesep   = c("", "", "\\midrule", "", "", ""),
+  col.names = c(
+    "\\textbf{Painel}",
+    "\\textbf{Subconjunto}",
+    "\\textbf{N}",
+    "\\makecell[r]{\\textbf{p-valor}\\\\(14–16)}",
+    "\\makecell[r]{\\textbf{p-valor}\\\\(14–19)}",
+    "\\makecell[r]{\\textbf{p unilat.}\\\\(14–16)}",
+    "\\makecell[r]{\\textbf{$\\phi^*_{0{,}05}$}\\\\(FP 2018)}",
+    "\\makecell[r]{\\textbf{$\\phi^*_{0{,}10}$}\\\\(FP 2018)}"
+  ),
+  caption = "Valores-p de Permutação sob Filtros de Ajuste Pré-Tratamento e Sensibilidade de Firpo e Possebom (2018)"
+)
+
+tex_perm <- sub(
+  "\\begin{table}[H]",
+  "\\begin{table}[H]\\scriptsize\\setlength{\\tabcolsep}{3.5pt}",
+  tex_perm,
+  fixed = TRUE
+)
+
+cat(tex_perm, "\n")
+```
+
+No modelo principal (**Painel Principal,** $J = 31$), o Brasil ocupa o **1º lugar entre todas as 32 unidades** na janela causal principal (abr./2014–dez./2016), com razão de MSPE de **`r fmt_br(sig_bra_C$ratio_14_16, 2)`** — **`r fmt_br(sig_bra_C$ratio_14_16 / sig_2o_C$ratio_14_16, 2)` vezes** superior à do segundo colocado (`r sig_2o_C$pais_pt`, `r fmt_br(sig_2o_C$ratio_14_16, 2)`), resultando em valor-$p$ exato de permutação de **`r fmt_br(sig_bra_C$pval_16, 4)`** ($1/32$, rejeitando a hipótese nula ao nível de 5%).
+
+Mesmo aplicando o filtro rigoroso de Abadie et al. (2010) que descarta placebos com $\text{RMSPE}_{\text{pré}}$ superior ao dobro do Brasil (restando 25 unidades), o valor-$p$ mantém-se abaixo de 5% (**`r fmt_br(tab_perm_filtros$p16[3], 4)`**). O resultado mantém-se idêntico sob o teste unilateral para choques negativos (Abadie, 2021, p. 404), no horizonte estendido 2014–2019 (`r fmt_br(tab_perm_filtros$p16[1], 4)`) e no Painel Amplo sem Irlanda ($J = 34$, $p =$ `r fmt_br(tab_perm_filtros$p16[4], 4)`).
+
+{{< pagebreak >}}
+
+## 2. Análise de Sensibilidade à Atribuição Não Aleatória (Firpo & Possebom, 2018)
+
+Como choques macroeconômicos entre países não são sorteados aleatoriamente, Firpo & Possebom (2018, Seção 3, pp. 7–13) propõem relaxar a hipótese de probabilidades uniformes de atribuição ($1/N$) no teste de permutação, permitindo que a unidade tratada tenha probabilidade até $\phi \ge 1$ vezes maior de receber o tratamento do que qualquer doador ($\pi_i / \pi_j \le \phi$). Para o 1º colocado ($r = 1$) entre $N = J + 1$ unidades, o valor-$p$ máximo no pior caso é dado por $p_{\max}(\phi) = \frac{\phi}{\phi + J}$, de modo que a significância estatística ao nível $\alpha$ subsiste para todo $\phi < \phi^*(\alpha) = \frac{\alpha J}{1 - \alpha}$.
+
+Conforme reportado na Tabela 8, no **Painel Principal (**$J = 31$), a rejeição da hipótese nula sobrevive ao nível de **5%** até $\phi^*_{0{,}05} =$ `r fmt_br(tab_perm_filtros$phi05[1], 2)` e ao nível de **10%** até $\phi^*_{0{,}10} =$ `r fmt_br(tab_perm_filtros$phi10[1], 2)` (e, no Painel Amplo sem Irlanda com $J = 34$, até `r fmt_br(tab_perm_filtros$phi05[4], 2)` e `r fmt_br(tab_perm_filtros$phi10[4], 2)`). Em termos interpretativos, isso representa **robustez moderada a 5%** — pois uma economia emergente pode apresentar propensão *ex ante* superior a $1{,}63\times$ de enfrentar crises domésticas em comparação a economias maduras estáveis — e **robustez substancial a 10%** (exigindo desbalanceamento de quase 3,5 vezes na probabilidade prévia de choque para anular o resultado), ressaltando-se ainda que o índice baseado em postos $\phi^*$ não captura a ampla folga de magnitude do Brasil frente ao segundo colocado (`r fmt_br(sig_bra_C$ratio_14_16 / sig_2o_C$ratio_14_16, 2)`$\times$).
+
+{{< pagebreak >}}
+
+## 3. Inferência Conformal no Tempo (Chernozhukov, Wüthrich & Zhu, 2021)
+
+Como alternativa complementar que independe do número de doadores $J$ e aproveita o comprimento temporal da série ($T = 180$ meses até dez./2016; $T = 216$ até dez./2019), aplicamos o procedimento de **inferência conformal com permutações em blocos móveis** (*moving block permutations*) proposto por Chernozhukov, Wüthrich & Zhu (2021, Seção 3.2, pp. 1852–1854). Sob a hipótese nula pontual conjunta $H_0: \tau_t = 0$ para todo $t > T_0$, estima-se o vetor de pesos $\hat{\mathbf{W}}_{H_0}$ usando toda a amostra ($t = 1, \dots, T$), preservando a permutabilidade aproximada dos resíduos $\hat{u}_t$, e avaliam-se todas as $T$ rotações circulares (que mantêm a estrutura de autocorrelação serial) segundo as estatísticas $S_1 = \frac{1}{T_1}\sum_{t>T_0}|\hat{u}_t|$, $S_2 = \left(\frac{1}{T_1}\sum_{t>T_0}\hat{u}_t^2\right)^{1/2}$ e a média direcional $-\frac{1}{T_1}\sum_{t>T_0}\hat{u}_t$.
+
+```{r}
+#| cache: true
+#| results: asis
+
+run_conformal_cwz <- function(painel, treated, donors, t_pre, t_horizon_end) {
+  df_sub <- painel %>%
+    filter(pais %in% c(treated, donors), mes_id <= t_horizon_end) %>%
+    select(pais, mes_id, value_norm) %>%
+    pivot_wider(names_from = pais, values_from = value_norm) %>%
+    arrange(mes_id)
+
+  Y1 <- df_sub[[treated]]
+  Y0 <- as.matrix(df_sub %>% select(all_of(donors)))
+  T_tot <- length(Y1)
+  post_idx <- (t_pre + 1):T_tot
+
+  sol_h0 <- solve_scm_qp(Y1, Y0, V_diag = rep(1, T_tot))
+  u_hat <- Y1 - as.numeric(Y0 %*% sol_h0$w)
+
+  u_post <- u_hat[post_idx]
+  S1_obs_raw    <- mean(abs(u_post))
+  S2_obs_raw    <- sqrt(mean(u_post^2))
+  S_neg_obs_raw <- -mean(u_post)
+
+  S1_perm <- S2_perm <- S_neg_perm <- numeric(T_tot)
+  for (sh in 0:(T_tot - 1)) {
+    pidx <- ((seq_len(T_tot) + sh - 1) %% T_tot) + 1
+    up <- u_hat[pidx[post_idx]]
+    S1_perm[sh + 1]    <- mean(abs(up))
+    S2_perm[sh + 1]    <- sqrt(mean(up^2))
+    S_neg_perm[sh + 1] <- -mean(up)
+  }
+
+  p_L1  <- mean(S1_perm >= S1_obs_raw - 1e-12)
+  p_L2  <- mean(S2_perm >= S2_obs_raw - 1e-12)
+  p_dir <- mean(S_neg_perm >= S_neg_obs_raw - 1e-12)
+
+  top_w <- sort(sol_h0$w[sol_h0$w > 0.01], decreasing = TRUE)
+  w_str <- paste0(coalesce(nomes_paises_pt_all[names(top_w)], names(top_w)),
+                  " (", fmt_br(100 * top_w, 0), "\\%)", collapse = ", ")
+
+  tibble(
+    T_tot = T_tot, T_pos = length(post_idx),
+    p_L1 = p_L1, p_L2 = p_L2, p_dir = p_dir,
+    rmspe_pre_H0 = sqrt(mean(u_hat[1:t_pre]^2)),
+    pesos_H0 = w_str
+  )
+}
+
+conf_tbl <- bind_rows(
+  run_conformal_cwz(painel_preparado, "Brasil", pool_C,  t_pre, t_rec_end) %>% mutate(Pool = "Principal (J = 31)", Janela = "2014–2016 (33m)"),
+  run_conformal_cwz(painel_preparado, "Brasil", pool_B,  t_pre, t_rec_end) %>% mutate(Pool = "Amplo s/ Irlanda (J = 34)", Janela = "2014–2016 (33m)"),
+  run_conformal_cwz(painel_preparado, "Brasil", pool_E6, t_pre, t_rec_end) %>% mutate(Pool = "Restrito (J = 6)", Janela = "2014–2016 (33m)"),
+  run_conformal_cwz(painel_preparado, "Brasil", pool_C,  t_pre, t_end)     %>% mutate(Pool = "Principal (J = 31)", Janela = "2014–2019 (69m)"),
+  run_conformal_cwz(painel_preparado, "Brasil", pool_E6, t_pre, t_end)     %>% mutate(Pool = "Restrito (J = 6)", Janela = "2014–2019 (69m)")
+)
+
+conf_C16  <- conf_tbl %>% slice(1)
+conf_E616 <- conf_tbl %>% slice(3)
+
+tab_conf_fmt <- conf_tbl %>%
+  transmute(
+    Pool, Janela,
+    T_tot = as.character(T_tot),
+    p_L1 = fmt_br(p_L1, 4),
+    p_L2 = fmt_br(p_L2, 4),
+    p_dir = fmt_br(p_dir, 4),
+    rmspe_pre_H0 = fmt_br(rmspe_pre_H0, 2),
+    pesos_H0
+  )
+
+tex_conf <- knitr::kable(
+  tab_conf_fmt,
+  format    = "latex",
+  booktabs  = TRUE,
+  escape    = FALSE,
+  position  = "H",
+  align     = c("l", "l", "r", "r", "r", "r", "r", "l"),
+  linesep   = c("", "", "\\midrule", "", ""),
+  col.names = c("Painel", "Janela", "$T$", "$p_{L1}$", "$p_{L2}$", "$p_{\\text{dir}}$",
+                "$\\text{RMSPE}_{\\text{pré},H_0}$", "Pesos sob $H_0$"),
+  caption = "Inferência Conformal com Permutações em Blocos Móveis (Chernozhukov, Wüthrich e Zhu, 2021)"
+)
+
+tex_conf <- sub(
+  "{llrrrrrl}",
+  "{llrrrrr>{\\raggedright\\arraybackslash}p{3.8cm}}",
+  tex_conf,
+  fixed = TRUE
+)
+
+tex_conf <- sub(
+  "\\begin{table}[H]",
+  "\\begin{table}[H]\\scriptsize\\setlength{\\tabcolsep}{3.5pt}",
+  tex_conf,
+  fixed = TRUE
+)
+
+cat(tex_conf, "\n")
+```
+
+A Tabela 9 revela uma **complementaridade metodológica esclarecedora** entre os dois paradigmas de inferência:
+
+- **No Painel Restrito (**$J = 6$): onde a permutação no espaço ficava travada em $p_{\min} = 1/7 = 0{,}1429$, a inferência conformal atinge o valor-$p$ mínimo possível para $T = 180$ na janela 2014–2016 ($p_{L1} = p_{L2} = p_{\text{dir}} =$ `r fmt_br(conf_E616$p_L2, 4)`), pois nenhum dos seis doadores desse conjunto enxuto sofreu queda capaz de absorver o tombo industrial brasileiro sob $H_0$.
+
+- **Nos Painéis Amplos (**$J = 31$ e $J = 34$): ao contrário, quando o otimizador estima os pesos irrestritamente sob a nula conjunta $H_0$ incluindo 2014–2016, desloca **82% do peso para Holanda (62%) e Finlândia (20%)** — economias que registraram contração ou estagnação industrial nesse triênio — para tentar replicar a queda do Brasil após abril de 2014. O custo desse ajuste sob $H_0$ é quase dobrar o erro pré-tratamento ($\text{RMSPE}_{\text{pré}, H_0}$ salta de `r fmt_br(rmspe_pre_C, 2)` para **`r fmt_br(conf_C16$rmspe_pre_H0, 2)`**), inflando os resíduos pré-2014 usados nas rotações e reduzindo o poder do teste conformal para $p_{L2} =$ `r fmt_br(conf_C16$p_L2, 4)` (fenômeno acentuado quando se estende para 69 meses, onde 99% do peso sob $H_0$ migra para a Holanda e $\text{RMSPE}_{\text{pré}, H_0}$ atinge `r fmt_br(conf_tbl$rmspe_pre_H0[4], 2)`).
+
+Assim, a permutação espacial provê alto poder no pool amplo ($p = 0{,}0312$), enquanto a inferência conformal supera a baixa resolução discreta quando o *donor pool* é restrito ($p = 0{,}0056$).
+
+{{< pagebreak >}}
+
+## 4. Placebo no Tempo (*Backdating* para Janeiro de 2012 sem *Look-Ahead*)
+
+Para testar a capacidade preditiva fora da amostra antes da Grande Recessão sem vazar informação futura (*look-ahead*), renormalizamos todas as séries utilizando **estritamente** a média do período de treinamento (**jan./2002–dez./2011**, 120 meses) e estimamos os pesos no Painel Principal apenas sobre essa janela, avaliando o comportamento do contrafactual nos **27 meses** anteriores ao choque real (**jan./2012–mar./2014**) e, separadamente, após abril de 2014.
+
+```{r}
+#| cache: true
+#| fig-width: 10
+#| fig-height: 4.6
+
+set.seed(23)
+
+t_pl     <- id("2012-01-01") # 121
+t_pre_pl <- t_pl - 1         # 120 (Dez/2011)
+
+painel_pl_clean <- painel_bruto %>%
+  filter(!pais %in% paises_com_gap, date >= data_ini, date <= data_fim) %>%
+  arrange(pais, date) %>%
+  group_by(pais) %>%
+  mutate(
+    mes_id       = id(date),
+    indice_bruto = 100 * cumprod(1 + value / 100),
+    base_pre     = mean(indice_bruto[mes_id <= t_pre_pl], na.rm = TRUE),
+    value_norm   = 100 * indice_bruto / base_pre
+  ) %>%
+  ungroup()
+
+mod_pl_tempo <- run_scm_panel(painel_pl_clean, "Brasil", pool_C, t_pre_pl, "all_147", "identity")
+df_pl_tempo  <- mod_pl_tempo$traj
+
+rmspe_pl_treino <- sqrt(mean(df_pl_tempo$gap[df_pl_tempo$mes_id <= t_pre_pl]^2))
+rmspe_pl_oos    <- sqrt(mean(df_pl_tempo$gap[df_pl_tempo$mes_id >= t_pl & df_pl_tempo$mes_id <= t_pre]^2))
+vies_pl_oos     <- mean(df_pl_tempo$gap[df_pl_tempo$mes_id >= t_pl & df_pl_tempo$mes_id <= t_pre])
+perda_pl_14_16  <- mean(df_pl_tempo$gap[df_pl_tempo$mes_id >= t_tratamento & df_pl_tempo$mes_id <= t_rec_end])
+perda_pl_14_19  <- mean(df_pl_tempo$gap[df_pl_tempo$mes_id >= t_tratamento])
+
+df_pl_pos_rec <- df_pl_tempo %>% filter(mes_id >= t_tratamento & mes_id <= t_rec_end)
+
+ggplot(df_pl_tempo) +
+  annotate("rect", xmin = as.Date("2012-01-01"), xmax = data_intervencao,
+           ymin = -Inf, ymax = Inf, fill = "#fde68a", alpha = 0.35) +
+  annotate("rect", xmin = data_intervencao, xmax = as.Date("2016-12-01"),
+           ymin = -Inf, ymax = Inf, fill = "#fed7aa", alpha = 0.30) +
+  geom_ribbon(data = df_pl_pos_rec, aes(x = date, ymin = real_y, ymax = synth_y),
+              fill = "#D97706", alpha = 0.22) +
+  geom_hline(yintercept = 100, linetype = "dotted", color = "gray50", linewidth = 0.6) +
+  geom_line(aes(x = date, y = synth_y, color = "Brasil Sintético (Treinado até Dez/2011)"), linewidth = 1.15) +
+  geom_line(aes(x = date, y = real_y,  color = "Brasil Real"), linewidth = 1.25) +
+  geom_vline(xintercept = as.Date("2012-01-01"), linetype = "dashed", color = "#b45309", linewidth = 0.75) +
+  geom_vline(xintercept = data_intervencao,      linetype = "dashed", color = "gray20",  linewidth = 0.75) +
+  annotate("text", x = as.Date("2013-02-01"), y = 132, label = "Placebo:\nJan/2012–Mar/2014",
+           fontface = "italic", color = "#92400e", size = 2.8, lineheight = 0.92) +
+  annotate("text", x = as.Date("2015-08-01"), y = 132, label = "Recessão Real:\nAbr/2014–Dez/2016",
+           fontface = "bold", color = "gray20", size = 2.8, lineheight = 0.92) +
+  scale_color_manual(values = c(
+    "Brasil Real"                              = "#009B3A",
+    "Brasil Sintético (Treinado até Dez/2011)" = "#1B4965"
+  )) +
+  scale_x_date(date_breaks = "2 years", date_labels = "%Y", expand = c(0.01, 0.01)) +
+  coord_cartesian(ylim = c(NA, 138)) +
+  labs(
+    title    = "Placebo no Tempo sem Look-Ahead (Backdating para Janeiro/2012, Painel Principal)",
+    subtitle = "Renormalização e pesos restritos a Jan/2002–Dez/2011; avaliação fora da amostra antes e depois da crise real.",
+    x = NULL, y = "Índice (Média Jan/2002–Dez/2011 = 100)", color = NULL
+  ) +
+  theme_minimal(base_size = 10.5) +
+  theme(
+    legend.position  = "top",
+    panel.grid.minor = element_blank(),
+    plot.title       = element_text(face = "bold", size = 12.5),
+    plot.subtitle    = element_text(size = 9.8, color = "gray35")
+  )
+```
+
+Os resultados em três janelas mutuamente exclusivas mostram uma nuance importante que não aparecia quando a normalização incluía dados até 2014:
+
+- **Janela de treinamento (jan./2002–dez./2011, 120 meses):** $\text{RMSPE}_{\text{treino}} =$ **`r fmt_br(rmspe_pl_treino, 2)`**.
+
+- **Janela placebo fora da amostra (jan./2012–mar./2014, 27 meses):** observa-se um **desvio negativo moderado** ($\text{RMSPE}_{\text{placebo}} =$ **`r fmt_br(rmspe_pl_oos, 2)`**; viés médio de **`r fmt_br(vies_pl_oos, 2)` pontos**), refletindo a desaceleração industrial relativa do Brasil já durante a vigência da Nova Matriz Econômica (Barbosa Filho, 2017) antes da eclosão formal da recessão.
+
+- **Janela da Grande Recessão (abr./2014–dez./2016, 33 meses):** a partir de abril de 2014 ocorre uma ruptura mais de **cinco vezes maior** que o desvio prévio, com perda média de **`r fmt_br(perda_pl_14_16, 2)` pontos** (e `r fmt_br(perda_pl_14_19, 2)` pontos em 2014–2019). Mesmo adotando uma cota líquida altamente conservadora — subtraindo integralmente o desvio prévio de `r fmt_br(vies_pl_oos, 2)` pontos — subsiste uma contração adicional líquida superior a **`r fmt_br(abs(perda_pl_14_16 - vies_pl_oos), 1)` pontos** atribuível à recessão de 2014–2016.
+
+{{< pagebreak >}}
+
+## 5. Sensibilidade *Leave-One-Out* (LOO) no Painel Principal
+
+Reestimamos o Controle Sintético convexo no Painel Principal removendo iterativamente, um a um, cada doador que recebeu peso superior a 1%. Por se tratar de uma otimização convexa global com $\mathbf{V} = \mathbf{I}_{147}$, toda exclusão de doador ativo aumenta (ou mantém) monotonicamente o $\text{RMSPE}_{\text{pré}}$, eliminando paradoxos de ótimos locais.
+
+```{r}
+#| cache: true
+#| fig-width: 10
+#| fig-height: 4.0
+#| results: asis
+
+doadores_pos_C <- names(mod_C$w[mod_C$w > 0.01])
+
+resultados_loo_C <- map_dfr(doadores_pos_C, function(d) {
+  r <- run_scm_panel(painel_preparado, "Brasil", setdiff(pool_C, d), t_pre, "all_147", "identity")
+  r$traj %>% mutate(doador_excluido = paste0("Sem ", coalesce(nomes_paises_pt_all[d], d)), unit_out = d)
+})
+
+ggplot() +
+  annotate("rect", xmin = data_intervencao, xmax = as.Date("2016-12-01"),
+           ymin = -Inf, ymax = Inf, fill = "#fef3c7", alpha = 0.45) +
+  geom_hline(yintercept = 100, linetype = "dotted", color = "gray50", linewidth = 0.6) +
+  geom_line(data = resultados_loo_C,
+            aes(x = date, y = synth_y, group = doador_excluido, color = "Contrafactuais Leave-One-Out"),
+            linewidth = 0.8, alpha = 0.75) +
+  geom_line(data = df_synth, aes(x = date, y = synth_y, color = "Brasil Sintético (Principal, J = 31)"),
+            linewidth = 1.15) +
+  geom_line(data = df_synth, aes(x = date, y = real_y,  color = "Brasil Real"),
+            linewidth = 1.25) +
+  geom_vline(xintercept = data_intervencao, linetype = "dashed", color = "gray20", linewidth = 0.7) +
+  geom_vline(xintercept = as.Date("2016-12-01"), linetype = "dashed", color = "gray45", linewidth = 0.6) +
+  scale_color_manual(values = c(
+    "Brasil Real"                          = "#009B3A",
+    "Brasil Sintético (Principal, J = 31)" = "#1B4965",
+    "Contrafactuais Leave-One-Out"         = "#D97706"
+  )) +
+  scale_x_date(date_breaks = "2 years", date_labels = "%Y", expand = c(0.01, 0.01)) +
+  labs(
+    title    = "Teste de Robustez Leave-One-Out (LOO) — Painel Principal (J = 31)",
+    subtitle = "Reestimação excluindo cada doador com peso > 1% (âmbar) frente ao principal (azul) e ao Brasil Real (verde).",
+    x = NULL, y = "Índice (Média Jan/2002–Mar/2014 = 100)", color = NULL
+  ) +
+  theme_minimal(base_size = 10.5) +
+  theme(
+    legend.position  = "top",
+    panel.grid.minor = element_blank(),
+    plot.title       = element_text(face = "bold", size = 12.5),
+    plot.subtitle    = element_text(size = 9.8, color = "gray35")
+  )
+
+sum_loo <- function(d_traj, label, w_orig = NA_real_) {
+  tibble(
+    Especificacao = label,
+    Peso_orig     = if (is.na(w_orig)) "—" else fmt_br(w_orig, 3),
+    RMSPE_Pre     = sqrt(mean(d_traj$gap[d_traj$mes_id <= t_pre]^2)),
+    Gap_14_16     = mean(d_traj$gap[d_traj$mes_id >= t_tratamento & d_traj$mes_id <= t_rec_end]),
+    Gap_14_16_pct = mean(d_traj$gap_pct[d_traj$mes_id >= t_tratamento & d_traj$mes_id <= t_rec_end]),
+    Gap_14_19     = mean(d_traj$gap[d_traj$mes_id >= t_tratamento]),
+    Gap_14_19_pct = mean(d_traj$gap_pct[d_traj$mes_id >= t_tratamento])
+  )
+}
+
+loo_rows <- map_dfr(doadores_pos_C, function(d) {
+  sub_d <- resultados_loo_C %>% filter(unit_out == d)
+  sum_loo(sub_d, paste0("Sem ", coalesce(nomes_paises_pt_all[d], d)), mod_C$w[d])
+})
+
+tab_loo_num <- bind_rows(
+  sum_loo(df_synth, "Modelo Principal (J = 31)"),
+  loo_rows
+)
+
+tab_loo_fmt <- tab_loo_num %>%
+  transmute(
+    Especificacao, Peso_orig,
+    RMSPE_Pre     = fmt_br(RMSPE_Pre, 2),
+    Gap_14_16     = fmt_br(Gap_14_16, 2),
+    Gap_14_16_pct = fmt_br(Gap_14_16_pct, 2),
+    Gap_14_19     = fmt_br(Gap_14_19, 2),
+    Gap_14_19_pct = fmt_br(Gap_14_19_pct, 2)
+  ) %>%
+  mutate(across(everything(), ~ if_else(row_number() == 1, paste0("\\textbf{", .x, "}"), .x)))
+
+tex_loo <- knitr::kable(
+  tab_loo_fmt,
+  format    = "latex",
+  booktabs  = TRUE,
+  escape    = FALSE,
+  position  = "H",
+  align     = c("l", "r", "r", "r", "r", "r", "r"),
+  linesep   = c("\\midrule", rep("", nrow(tab_loo_fmt) - 1)),
+  col.names = c(
+    "\\textbf{Especificação}",
+    "\\makecell[r]{\\textbf{Peso}\\\\Orig.}",
+    "\\makecell[r]{\\textbf{RMSPE}\\\\Pré}",
+    "\\makecell[r]{\\textbf{Hiato 14–16}\\\\(pts)}",
+    "\\makecell[r]{\\textbf{Rel. 14–16}\\\\(\\%)}",
+    "\\makecell[r]{\\textbf{Hiato 14–19}\\\\(pts)}",
+    "\\makecell[r]{\\textbf{Rel. 14–19}\\\\(\\%)}"
+  ),
+  caption = "Estabilidade Leave-One-Out (LOO) na Fase Recessiva (2014–2016) e no Horizonte Completo (2014–2019)"
+)
+
+tex_loo <- sub(
+  "\\begin{table}[H]",
+  "\\begin{table}[H]\\footnotesize\\setlength{\\tabcolsep}{4pt}",
+  tex_loo,
+  fixed = TRUE
+)
+
+cat(tex_loo, "\n")
+
+loo_min_16 <- max(loo_rows$Gap_14_16) # menor perda em módulo
+loo_max_16 <- min(loo_rows$Gap_14_16) # maior perda em módulo
+```
+
+A análise *leave-one-out* confirma que a perda média na Grande Recessão (2014–2016) situa-se em um intervalo estreito entre **`r fmt_br(loo_min_16, 2)` pontos** (ao remover a Índia) e **`r fmt_br(loo_max_16, 2)` pontos** (ao remover a Holanda). Em particular, a remoção individual da **Holanda** (cujo setor extrativo enfrentou cortes de produção de gás) ou da **Grécia** (que iniciava recuperação após a crise soberana de 2010–2013) **amplia** o déficit estimado do Brasil em 2014–2016 (de `r fmt_br(imp_14_16$Perda_Media_Pontos, 2)` para `-14,88` e `-14,18` pontos, respectivamente), demonstrando que a permanência desses países torna a estimativa do modelo principal mais conservadora.
+
+{{< pagebreak >}}
+
+# Robustez ao *Donor Pool*, Especificação de Preditores e Viés de Interpolação
+
+## 1. Sensibilidade à Definição do *Donor Pool* ($\mathbf{V} = \mathbf{I}_{147}$)
+
+Para verificar que nossos resultados não dependem da fronteira escolhida para o *donor pool*, comparamos oito definições: (i) **Painel `PRINTO01` Completo** ($J = 35$, todas as séries `PRINTO01` balanceadas); (ii) **Painel Amplo (sem Irlanda)** ($J = 34$, excluindo apenas a Irlanda); (iii) **Painel Principal** ($J = 31$); (iv) **Painel sem Exportadores de Petróleo** ($J = 28$, removendo também Canadá, Colômbia e Noruega); (v) **Painel sem Periferia do Euro (GIPS)** ($J = 27$, removendo conjuntamente Grécia, Espanha, Portugal e Itália pela crise soberana de 2010–2013); (vi) **Painel sem GIPS e Holanda** ($J = 26$, removendo também os cortes de Groningen anunciados em jan./2014); (vii) **Painel Restrito** ($J = 6$: Alemanha, Áustria, Bélgica, Chile, EUA e México); e (viii) **Painel Restrito + Ásia** ($J = 8$, adicionando Coreia do Sul e Japão ao subconjunto restrito).
+
+```{r}
+#| cache: true
+#| results: asis
+
+set.seed(23)
+
+pools_rob <- list(
+  "PRINTO01 Completo"                 = pool_A,
+  "Amplo s/ Irlanda"                  = pool_B,
+  "Principal"                         = pool_C,
+  "Sem Exportadores de Petróleo"      = pool_D,
+  "Sem Periferia do Euro (GIPS)"      = pool_C_sem_GIPS,
+  "Sem GIPS e Holanda"                = pool_C_sem_GIPS_NLD,
+  "Painel Restrito (6 doadores)"      = pool_E6,
+  "Painel Restrito + Ásia (8 doadores)" = pool_E8
+)
+
+tab_pools_rob <- imap_dfr(pools_rob, function(p_vec, p_nome) {
+  r <- run_scm_panel(painel_preparado, "Brasil", p_vec, t_pre, "all_147", "identity")
+  p_obj <- run_inspace_placebos(painel_preparado, "Brasil", p_vec, t_pre, t_rec_end, t_end)
+  rk16 <- rank(-p_obj$sig$ratio_14_16, ties.method = "min")[p_obj$sig$type == "Treated"]
+  pval16 <- rk16 / nrow(p_obj$sig)
+  d <- r$traj
+  top_w <- r$w[r$w > 0.01]
+  w_str <- paste0(coalesce(nomes_paises_pt_all[names(top_w)], names(top_w)),
+                  " (", fmt_br(top_w, 2), ")", collapse = "; ")
+  tibble(
+    Pool         = p_nome,
+    J            = length(p_vec),
+    RMSPE_Pre    = sqrt(mean(d$gap[d$mes_id <= t_pre]^2)),
+    Gap_14_16    = mean(d$gap[d$mes_id >= t_tratamento & d$mes_id <= t_rec_end]),
+    Gap_14_16_pc = mean(d$gap_pct[d$mes_id >= t_tratamento & d$mes_id <= t_rec_end]),
+    Gap_17_19    = mean(d$gap[d$mes_id > t_rec_end]),
+    p_val_16     = pval16,
+    Top_Pesos    = w_str
+  )
+})
+
+tab_pools_fmt <- tab_pools_rob %>%
+  transmute(
+    Pool, J = as.character(J),
+    RMSPE_Pre    = fmt_br(RMSPE_Pre, 2),
+    Gap_14_16    = fmt_br(Gap_14_16, 2),
+    Gap_14_16_pc = fmt_br(Gap_14_16_pc, 2),
+    Gap_17_19    = fmt_br(Gap_17_19, 2),
+    p_val_16     = fmt_br(p_val_16, 4)
+  ) %>%
+  mutate(across(everything(), ~ if_else(row_number() == 3, paste0("\\textbf{", .x, "}"), .x)))
+
+tex_pools <- knitr::kable(
+  tab_pools_fmt,
+  format    = "latex",
+  booktabs  = TRUE,
+  escape    = FALSE,
+  position  = "H",
+  align     = c("l", "r", "r", "r", "r", "r", "r"),
+  linesep   = c("", "", "\\midrule", "", "", "\\midrule", "", ""),
+  col.names = c(
+    "\\textbf{Especificação do Painel}",
+    "\\textbf{J}",
+    "\\makecell[r]{\\textbf{RMSPE}\\\\Pré}",
+    "\\makecell[r]{\\textbf{Hiato 14–16}\\\\(pts)}",
+    "\\makecell[r]{\\textbf{Rel. 14–16}\\\\(\\%)}",
+    "\\makecell[r]{\\textbf{Hiato 17–19}\\\\(pts)}",
+    "\\makecell[r]{\\textbf{p-valor}\\\\(14–16)}"
+  ),
+  caption = "Comparação entre Definições Alternativas do Donor Pool (V = I, 147 Meses)"
+)
+
+tex_pools <- sub(
+  "\\begin{table}[H]",
+  "\\begin{table}[H]\\footnotesize\\setlength{\\tabcolsep}{4pt}",
+  tex_pools,
+  fixed = TRUE
+)
+
+cat(tex_pools, "\n")
+```
+
+Quatro conclusões robustas emergem da Tabela 11:
+
+1.  **Estabilidade do efeito frente à heterogeneidade de pesos:** Apesar de os pesos ótimos variarem substancialmente entre especificações (no Painel Restrito, concentram-se em Bélgica 0,67, México 0,25 e Chile 0,08; no Restrito + Ásia, passam para Bélgica 0,41, México 0,26, Coreia do Sul 0,18 e Japão 0,15; no Painel sem GIPS e Holanda, redistribuem-se entre Índia 0,25, França 0,24, Coreia do Sul 0,21 e Reino Unido 0,16), o **hiato estimado na Grande Recessão permanece notavelmente estável** entre **`r fmt_br(min(tab_pools_rob$Gap_14_16), 2)`** e **`r fmt_br(max(tab_pools_rob$Gap_14_16), 2)` pontos**.
+
+2.  **Irrelevância empírica da exclusão de exportadores de petróleo:** O Painel sem Exportadores de Petróleo ($J = 28$) reproduz exatamente os números do Painel Principal até a segunda casa decimal (`r fmt_br(tab_pools_rob$Gap_14_16[4], 2)` vs. `r fmt_br(tab_pools_rob$Gap_14_16[3], 2)` pontos), pois Canadá, Colômbia e Noruega recebem peso inferior a $0{,}01$ no otimizador pré-tratamento.
+
+3.  **Neutralização de críticas ao bloco europeu (GIPS e Holanda):** Excluir conjuntamente todos os epicentros da crise soberana europeia (Painel sem GIPS, $J = 27$) ou também a Holanda ($J = 26$) **aumenta** em módulo o impacto estimado em 2014–2016 para **`r fmt_br(tab_pools_rob$Gap_14_16[5], 2)`** e **`r fmt_br(tab_pools_rob$Gap_14_16[6], 2)` pontos**, mantendo o Brasil em **1º lugar** nos placebos com $p < 0{,}04$ (`r fmt_br(tab_pools_rob$p_val_16[5], 4)` e `r fmt_br(tab_pools_rob$p_val_16[6], 4)`).
+
+4.  **Poder inferencial dos painéis amplos:** Todos os painéis amplos ($J \ge 26$) atingem $p < 0{,}05$ no teste de permutação espacial e reduzem o $\text{RMSPE}_{\text{pré}}$ em quase 40% em relação ao Painel Restrito ($J = 6$).
+
+{{< pagebreak >}}
+
+## 2. Grade de Especificações de Preditores (Ferman, Pinto & Possebom, 2020)
+
+Seguindo a recomendação de Ferman, Pinto & Possebom (2020, Seção 5, pp. 523–527) contra *cherry picking* na escolha de preditores, reportamos no Painel Principal ($J = 31$) uma grade completa de especificações alternativas: (1) todos os 147 meses com $\mathbf{V} = \mathbf{I}$ (Principal); (2) médias anuais de 2002 a 2014T1 (13 preditores) com $\mathbf{V} = \mathbf{I}$; (3) seis janelas macroeconômicas com $\mathbf{V} = \mathbf{I}$; (4) seis janelas com $\mathbf{V}^*$ otimizada por *multi-start*; (5) três janelas amplas (2002–2007, 2008–2011, 2012–mar./2014) com $\mathbf{V} = \mathbf{I}$; e (6) últimos 36 meses pré-choque mais média de 2002–mar./2011. Para as quatro formulações convexas, calculamos também o erro médio pós-tratamento dos placebos ($\overline{\text{MSPE}}(s)$, critério de seleção proposto pelos autores) e o respectivo valor-$p$ de permutação.
+
+```{r}
+#| cache: true
+#| results: asis
+
+set.seed(23)
+
+datas_C <- data_ini %m+% months(mat_wide_C$mes_id - 1)
+meses_C <- mat_wide_C$mes_id
+
+eval_spec_C_perm <- function(spec_code) {
+  units <- c("Brasil", pool_C)
+  Y_mat <- as.matrix(mat_wide_C[, units, drop = FALSE])
+  build_w <- function(wl) {
+    out <- matrix(0, nrow = length(wl), ncol = ncol(Y_mat))
+    colnames(out) <- colnames(Y_mat)
+    for (i in seq_along(wl)) out[i, ] <- colMeans(Y_mat[meses_C %in% wl[[i]], , drop = FALSE])
+    out
+  }
+  X_mat <- if (spec_code == "all_147") {
+    Y_mat[1:t_pre, , drop = FALSE]
+  } else if (spec_code == "annual_13") {
+    build_w(lapply(2002:2014, function(y) meses_C[year(datas_C) == y & meses_C <= t_pre]))
+  } else if (spec_code == "win_6") {
+    build_w(list(
+      meses_C[year(datas_C) %in% 2002:2004], meses_C[year(datas_C) %in% 2005:2007],
+      meses_C[year(datas_C) %in% 2008:2009], meses_C[year(datas_C) %in% 2010:2011],
+      meses_C[year(datas_C) == 2012],        meses_C[year(datas_C) >= 2013 & meses_C <= t_pre]
+    ))
+  } else {
+    build_w(list(
+      meses_C[year(datas_C) %in% 2002:2007],
+      meses_C[year(datas_C) %in% 2008:2011],
+      meses_C[year(datas_C) >= 2012 & meses_C <= t_pre]
+    ))
+  }
+
+  pr <- map_dfr(units, function(u) {
+    d_o <- setdiff(units, u)
+    sol <- solve_scm_qp(X_mat[, u], X_mat[, d_o, drop = FALSE])
+    gu <- Y_mat[, u] - as.numeric(Y_mat[, d_o, drop = FALSE] %*% sol$w)
+    mp  <- mean(gu[1:t_pre]^2)
+    m16 <- mean(gu[t_tratamento:t_rec_end]^2)
+    tibble(unit = u, m16 = m16, ratio_16 = m16 / mp)
+  })
+  rk16 <- rank(-pr$ratio_16, ties.method = "min")[pr$unit == "Brasil"]
+  tibble(p_16 = rk16 / length(units), mspe_s = mean(pr$m16[pr$unit != "Brasil"]))
+}
+
+specs_C <- tribble(
+  ~rotulo,                              ~pred_spec,         ~V_mode,             ~calc_perm,
+  "147 meses pré (V = I, Principal)",   "all_147",          "identity",          TRUE,
+  "13 médias anuais (V = I)",           "annual_13",        "identity",          TRUE,
+  "6 janelas macro (V = I)",            "win_6",            "identity",          TRUE,
+  "6 janelas macro (V* multi-start)",   "win_6",            "nested_multistart", FALSE,
+  "3 janelas amplas (V = I)",           "win_3",            "identity",          TRUE,
+  "Últimos 36m + média pré (V = I)",    "last36_plus_early","identity",          FALSE
+)
+
+tab_grid_C <- pmap_dfr(specs_C, function(rotulo, pred_spec, V_mode, calc_perm) {
+  r <- run_scm_panel(painel_preparado, "Brasil", pool_C, t_pre, pred_spec, V_mode, n_starts = 8)
+  d <- r$traj
+  top3 <- r$w[r$w > 0.01][1:min(3, sum(r$w > 0.01))]
+  w_str <- paste0(coalesce(nomes_paises_pt_all[names(top3)], names(top3)),
+                  " (", fmt_br(top3, 2), ")", collapse = "; ")
+  perm_info <- if (calc_perm) eval_spec_C_perm(pred_spec) else tibble(p_16 = NA_real_, mspe_s = NA_real_)
+  tibble(
+    Spec        = rotulo,
+    RMSPE_Pre   = sqrt(mean(d$gap[d$mes_id <= t_pre]^2)),
+    Gap_14_16   = mean(d$gap[d$mes_id >= t_tratamento & d$mes_id <= t_rec_end]),
+    Gap_14_16_p = mean(d$gap_pct[d$mes_id >= t_tratamento & d$mes_id <= t_rec_end]),
+    Gap_17_19   = mean(d$gap[d$mes_id > t_rec_end]),
+    p_val       = perm_info$p_16,
+    mspe_s      = perm_info$mspe_s,
+    Top_Pesos   = w_str
+  )
+})
+
+tab_grid_fmt <- tab_grid_C %>%
+  transmute(
+    Spec,
+    RMSPE_Pre   = fmt_br(RMSPE_Pre, 2),
+    Gap_14_16   = fmt_br(Gap_14_16, 2),
+    Gap_14_16_p = fmt_br(Gap_14_16_p, 2),
+    Gap_17_19   = fmt_br(Gap_17_19, 2),
+    p_val       = if_else(is.na(p_val), "—", fmt_br(p_val, 4)),
+    mspe_s      = if_else(is.na(mspe_s), "—", fmt_br(mspe_s, 2)),
+    Top_Pesos
+  ) %>%
+  mutate(across(everything(), ~ if_else(row_number() == 1, paste0("\\textbf{", .x, "}"), .x)))
+
+tex_grid <- knitr::kable(
+  tab_grid_fmt,
+  format    = "latex",
+  booktabs  = TRUE,
+  escape    = FALSE,
+  position  = "H",
+  align     = c("l", "r", "r", "r", "r", "r", "r", "l"),
+  linesep   = c("\\midrule", rep("", nrow(tab_grid_fmt) - 1)),
+  col.names = c("Especificação", "RMSPE Pré", "14–16 (pts)", "14–16 (\\%)",
+                "17–19 (pts)", "$p_{14\\text{--}16}$", "$\\overline{\\text{MSPE}}(s)$", "Top 3 Pesos"),
+  caption = "Grade de Especificações de Preditores no Painel Principal (Ferman, Pinto e Possebom, 2020)"
+)
+
+tex_grid <- sub(
+  "{lrrrrrrl}",
+  "{lrrrrrr>{\\raggedright\\arraybackslash}p{3.4cm}}",
+  tex_grid,
+  fixed = TRUE
+)
+
+tex_grid <- sub(
+  "\\begin{table}[H]",
+  "\\begin{table}[H]\\scriptsize\\setlength{\\tabcolsep}{2.5pt}",
+  tex_grid,
+  fixed = TRUE
+)
+
+cat(tex_grid, "\n")
+```
+
+Entre todas as especificações com bom ajuste histórico ao ciclo brasileiro, o déficit em 2014–2016 mantém-se entre -13,54 e -16,92 pontos (e particularmente estreito, de -13,54 a -14,74 pontos, entre as quatro especificações mais desagregadas), com $p = 0{,}0312$ em todos os testes de permutação avaliados.
+
+Além disso, o critério objetivo de menor $\overline{\text{MSPE}}(s)$ pós-tratamento dos placebos (Ferman, Pinto & Possebom, 2020) confirma que a especificação principal (147 meses com $\mathbf{V} = \mathbf{I}$) atinge o menor erro médio de placebo (`r fmt_br(tab_grid_C$mspe_s[1], 2)`), superando as agregações em 13 médias anuais (`r fmt_br(tab_grid_C$mspe_s[2], 2)`), 6 janelas (`r fmt_br(tab_grid_C$mspe_s[3], 2)`) e 3 janelas (`r fmt_br(tab_grid_C$mspe_s[5], 2)`). Nota-se ainda que a última especificação (*Últimos 36m*) sacrifica os ciclos de 2002–2010, elevando o $\text{RMSPE}_{\text{pré}}$ para `r fmt_br(tab_grid_C$RMSPE_Pre[6], 2)`, em desacordo com o requisito de horizonte pré-tratamento longo (Abadie, 2021, p. 413).
+
+{{< pagebreak >}}
+
+## 3. Controle Sintético Penalizado (Abadie & L'Hour, 2021) e *Demeaned* (Ferman & Pinto, 2021)
+
+Para testar diretamente se o potencial **viés de interpolação** entre economias asiáticas e europeias distorce o resultado do Painel Principal, aplicamos o **Controle Sintético Penalizado** de Abadie & L'Hour (2021), que acrescenta à função objetivo a penalização par-a-par $\lambda \sum_{j=1}^J w_j \frac{1}{T_0}\|\mathbf{X}_1 - \mathbf{X}_j\|^2$, forçando o algoritmo a atribuir peso apenas a doadores individualmente próximos da trajetória brasileira. Adicionalmente, reportamos o estimador *demeaned* de Ferman & Pinto (2021) aplicado às séries brutas centradas na média pré-tratamento (antes de qualquer reescalonamento).
+
+```{r}
+#| results: asis
+
+Z_C_mat <- as.matrix(mat_wide_C[, pool_C, drop = FALSE])
+Y1_C    <- mat_wide_C$Brasil
+
+lambdas <- c(0, 0.01, 0.05, 0.10, 0.25, 0.50)
+tab_pen <- map_dfr(lambdas, function(lam) {
+  sol <- solve_scm_penalized(Y1_C[1:t_pre], Z_C_mat[1:t_pre, , drop = FALSE], lambda = lam)
+  synth <- as.numeric(Z_C_mat %*% sol$w)
+  gap <- Y1_C - synth
+  gap_pct <- 100 * (Y1_C / synth - 1)
+  disp_pw <- sqrt(sum(sol$w * colMeans((Z_C_mat[1:t_pre, , drop = FALSE] - Y1_C[1:t_pre])^2)))
+  top_w <- sort(sol$w[sol$w > 0.01], decreasing = TRUE)
+  top_w <- top_w[1:min(3, length(top_w))]
+  w_str <- paste0(coalesce(nomes_paises_pt_all[names(top_w)], names(top_w)),
+                  " (", fmt_br(top_w, 2), ")", collapse = "; ")
+  tibble(
+    Lambda   = fmt_br(lam, 2),
+    RMSPE    = fmt_br(sqrt(mean(gap[1:t_pre]^2)), 2),
+    Disp_PW  = fmt_br(disp_pw, 2),
+    Gap16    = fmt_br(mean(gap[t_tratamento:t_rec_end]), 2),
+    Gap16_pc = fmt_br(mean(gap_pct[t_tratamento:t_rec_end]), 2),
+    Gap19    = fmt_br(mean(gap[(t_rec_end + 1):t_end]), 2),
+    Pesos    = w_str
+  )
+})
+
+# Demeaned SC (Ferman & Pinto, 2021) sobre indice_bruto centrado
+mat_bruto_C <- painel_preparado %>%
+  filter(pais %in% c("Brasil", pool_C)) %>%
+  select(mes_id, pais, indice_bruto) %>%
+  pivot_wider(names_from = pais, values_from = indice_bruto) %>%
+  arrange(mes_id)
+Y1_br <- mat_bruto_C$Brasil
+Z_br  <- as.matrix(mat_bruto_C[, pool_C, drop = FALSE])
+Y1_dm <- Y1_br - mean(Y1_br[1:t_pre])
+Z_dm  <- sweep(Z_br, 2, colMeans(Z_br[1:t_pre, , drop = FALSE]), "-")
+sol_dm <- solve_scm_qp(Y1_dm[1:t_pre], Z_dm[1:t_pre, , drop = FALSE])
+gap_dm_norm <- 100 * (Y1_dm - as.numeric(Z_dm %*% sol_dm$w)) / mean(Y1_br[1:t_pre])
+top_dm <- sort(sol_dm$w[sol_dm$w > 0.01], decreasing = TRUE)[1:3]
+w_dm_str <- paste0(coalesce(nomes_paises_pt_all[names(top_dm)], names(top_dm)),
+                   " (", fmt_br(top_dm, 2), ")", collapse = "; ")
+
+row_dm <- tibble(
+  Lambda   = "Demeaned",
+  RMSPE    = fmt_br(sqrt(mean(gap_dm_norm[1:t_pre]^2)), 2),
+  Disp_PW  = "—",
+  Gap16    = fmt_br(mean(gap_dm_norm[t_tratamento:t_rec_end]), 2),
+  Gap16_pc = "—",
+  Gap19    = fmt_br(mean(gap_dm_norm[(t_rec_end + 1):t_end]), 2),
+  Pesos    = w_dm_str
+)
+
+tab_pen_all <- bind_rows(tab_pen, row_dm)
+
+tex_pen <- knitr::kable(
+  tab_pen_all,
+  format    = "latex",
+  booktabs  = TRUE,
+  escape    = FALSE,
+  position  = "H",
+  align     = c("l", "r", "r", "r", "r", "r", "l"),
+  linesep   = c(rep("", nrow(tab_pen) - 1), "\\midrule", ""),
+  col.names = c("$\\lambda$ / Método", "RMSPE Pré", "Disp. Par-a-Par",
+                "14–16 (pts)", "14–16 (\\%)", "17–19 (pts)", "Top 3 Pesos"),
+  caption = "Controle Sintético Penalizado (Abadie e L'Hour, 2021) e Demeaned (Ferman e Pinto, 2021) no Painel Principal"
+)
+
+tex_pen <- sub(
+  "{lrrrrrl}",
+  "{lrrrrr>{\\raggedright\\arraybackslash}p{4.0cm}}",
+  tex_pen,
+  fixed = TRUE
+)
+
+tex_pen <- sub(
+  "\\begin{table}[H]",
+  "\\begin{table}[H]\\scriptsize\\setlength{\\tabcolsep}{3.5pt}",
+  tex_pen,
+  fixed = TRUE
+)
+
+cat(tex_pen, "\n")
+```
+
+À medida que $\lambda$ cresce de $0$ para $0{,}50$, a discrepância média par-a-par cai drasticamente de `r tab_pen$Disp_PW[1]` para `r tab_pen$Disp_PW[6]` pontos (eliminando a combinação de Índia e Grécia e concentrando os pesos em **Bélgica, Holanda e Chile**), enquanto a estimativa de perda na Grande Recessão mantém-se integralmente robusta entre **`r tab_pen$Gap16[3]`** e **`r tab_pen$Gap16[1]` pontos**. O estimador *demeaned* confirma o mesmo resultado (`r row_dm$Gap16` pontos).
+
+{{< pagebreak >}}
+
+# Conclusão
+
+Este relatório apresentou a primeira etapa empírica da pesquisa sobre mudanças de tendência da produção industrial brasileira, integrando a inspeção exploratória atualizada (jan./2002–`r ultimo_mes_abrev`) a uma avaliação quase-experimental da Grande Recessão Brasileira via Método de Controle Sintético. Corrigindo fragilidades de seleção *post-hoc* e otimização não convexa, a especificação principal adotada — **Painel Principal (**$J = 31$) construído por critérios estritamente pré-tratamento e de mensuração, estimado pelo programa quadrático convexo global com **todos os 147 meses pré-intervenção (**$\mathbf{V} = \mathbf{I}_{147}$) — obteve bom ajuste histórico ($\text{RMSPE}_{\text{pré}} =$ `r fmt_br(rmspe_pre_C, 2)`; $\text{RMSPE}_{\text{24m}} =$ `r fmt_br(rmspe_24m_C, 2)`).
+
+Na janela causal principal da recessão (**abr./2014–dez./2016**, 33 meses segundo o CODACE/FGV), a produção industrial brasileira operou **`r fmt_br(abs(imp_14_16$Perda_Media_Pontos), 2)` pontos abaixo do contrafactual sintético** (hiato relativo médio de **`r fmt_br(imp_14_16$Perda_Media_Percentual, 2)`%**), com vale de **`r fmt_br(imp_14_16$Perda_Maxima_Vale, 2)` pontos** e déficit acumulado de **`r fmt_br(imp_14_16$Perda_Acumulada_Pontos, 2)` pontos-mês** (equivalente a `r fmt_br(abs(imp_14_16$Perda_Acumulada_Pontos)/100, 1)` meses de produção no patamar médio 2002–mar./2014). Nos anos subsequentes (**2017–2019**), o descolamento ampliou-se para `r fmt_br(imp_17_19$Perda_Media_Pontos, 2)` pontos, evidenciando ausência de reversão e persistência compatível com histerese industrial.
+
+Os testes formais sustentam a significância e a estabilidade do resultado principal: o Brasil ocupa o **1º lugar entre 32 unidades** na razão de MSPE pós/pré-intervenção ($p =$ `r fmt_br(sig_bra_C$pval_16, 4)`; razão **`r fmt_br(sig_bra_C$ratio_14_16 / sig_2o_C$ratio_14_16, 2)`**$\times$ superior à do 2º colocado, mantendo $p =$ `r fmt_br(tab_perm_filtros$p16[3], 4)` mesmo após filtrar placebos com $\text{RMSPE}_{\text{pré}} > 2\times$ o brasileiro), com sensibilidade de Firpo & Possebom (2018) de $\phi^*_{0{,}05} =$ `r fmt_br(tab_perm_filtros$phi05[1], 2)` e $\phi^*_{0{,}10} =$ `r fmt_br(tab_perm_filtros$phi10[1], 2)`. A inferência conformal (Chernozhukov, Wüthrich & Zhu, 2021) atinge $p =$ `r fmt_br(conf_E616$p_L2, 4)` no Painel Restrito ($J=6$) e explica com transparência por que o ajuste irrestrito sob $H_0$ perde poder nos painéis amplos ($p_{L2} =$ `r fmt_br(conf_C16$p_L2, 4)`). Os resultados mantêm-se estáveis sob LOO (`r fmt_br(loo_min_16, 2)` a `r fmt_br(loo_max_16, 2)` pontos), sob exclusão conjunta de GIPS e Holanda, sob toda a grade de preditores de Ferman, Pinto & Possebom (2020) e sob o Controle Sintético Penalizado de Abadie & L'Hour (2021).
+
+**Limitações metodológicas:** Três ressalvas delimitam a interpretação desta entrega:
+
+- **Ausência de covariáveis estruturais externas (**$\mathbf{Z}_j$): toda a identificação apoia-se no pareamento da trajetória mensal pré-tratamento da produção industrial.
+- **Risco de viés de interpolação no Painel Principal:** a combinação convexa aproxima economias asiáticas e europeias de regimes distintos, ainda que atenuada pela verificação penalizada e pela constatação de que Holanda e Grécia tornam a estimativa mais conservadora.
+- **Desaceleração prévia e choques posteriores:** o placebo no tempo sem *look-ahead* (jan./2012) revela um desvio prévio moderado (`r fmt_br(vies_pl_oos, 2)` pontos em 2012–mar./2014) associado à Nova Matriz Econômica — mais de cinco vezes inferior à ruptura observada após abril de 2014 —, enquanto o horizonte 2017–2019 incorpora choques domésticos posteriores (greve dos caminhoneiros em 2018 e Brumadinho em 2019) e não deve ser atribuído integralmente à recessão de 2014–2016.
+
+{{< pagebreak >}}
+
+# Próximos Passos
+
+- Modelar a série brasileira completa (pré e pós-pandemia) com testes de quebras estruturais endógenas (Bai & Perron, 1998), regressão segmentada com erros SARIMA/ARIMAX e modelos GARMA.
+
+- Incorporar covariáveis macroeconômicas domésticas (câmbio real, juros reais, inflação e termos de troca) na etapa de séries temporais e previsão.
+
+- Investigar especificamente os canais setoriais (extrativa vs. transformação) da persistência industrial observada em 2017–2019.
+
+{{< pagebreak >}}
+
+# Apêndice: Nota Computacional e Metadados
+
+## A.1 Nota Computacional: Ótimo Local na Otimização Aninhada (`tidysynth`) vs. Formulação Convexa ($\mathbf{V} = \mathbf{I}$)
+
+```{r}
+#| cache: true
+#| results: asis
+
+set.seed(23)
+
+j_2002_2004 <- id("2002-01-01"):id("2004-12-01")
+j_2005_2007 <- id("2005-01-01"):id("2007-12-01")
+j_2008_2009 <- id("2008-01-01"):id("2009-12-01")
+j_2010_2011 <- id("2010-01-01"):id("2011-12-01")
+j_2012      <- id("2012-01-01"):id("2012-12-01")
+j_2013_14T1 <- id("2013-01-01"):t_pre
+
+fit_ts_core <- function(donors_set) {
+  painel_preparado %>%
+    filter(pais %in% c("Brasil", donors_set)) %>%
+    synthetic_control(outcome = value_norm, unit = pais, time = mes_id,
+                      i_unit = "Brasil", i_time = t_pre, generate_placebos = TRUE) %>%
+    generate_predictor(time_window = j_2002_2004, media_2002_2004 = mean(value_norm, na.rm = TRUE)) %>%
+    generate_predictor(time_window = j_2005_2007, media_2005_2007 = mean(value_norm, na.rm = TRUE)) %>%
+    generate_predictor(time_window = j_2008_2009, media_2008_2009 = mean(value_norm, na.rm = TRUE)) %>%
+    generate_predictor(time_window = j_2010_2011, media_2010_2011 = mean(value_norm, na.rm = TRUE)) %>%
+    generate_predictor(time_window = j_2012,      media_2012      = mean(value_norm, na.rm = TRUE)) %>%
+    generate_predictor(time_window = j_2013_14T1, media_2013_14T1 = mean(value_norm, na.rm = TRUE)) %>%
+    generate_weights(optimization_window = 1:t_pre, margin_ipop = 0.01, sigf_ipop = 5, bound_ipop = 6) %>%
+    generate_control()
+}
+
+ts_core_full  <- fit_ts_core(pool_E6)
+ts_core_noEUA <- fit_ts_core(setdiff(pool_E6, "EUA"))
+ms_core_6win  <- run_scm_panel(painel_preparado, "Brasil", pool_E6, t_pre, "win_6", "nested_multistart", n_starts = 15)
+conv_core     <- run_scm_panel(painel_preparado, "Brasil", pool_E6, t_pre, "all_147", "identity")
+
+rmspe_ts_full  <- sqrt(mean((grab_synthetic_control(ts_core_full)$real_y[1:t_pre]  - grab_synthetic_control(ts_core_full)$synth_y[1:t_pre])^2))
+rmspe_ts_noEUA <- sqrt(mean((grab_synthetic_control(ts_core_noEUA)$real_y[1:t_pre] - grab_synthetic_control(ts_core_noEUA)$synth_y[1:t_pre])^2))
+rmspe_ms_full  <- sqrt(mean(ms_core_6win$traj$gap[1:t_pre]^2))
+rmspe_conv     <- sqrt(mean(conv_core$traj$gap[1:t_pre]^2))
+
+sig_ts_audit <- ts_core_full %>% grab_significance() %>%
+  filter(unit_name %in% c("Belgica", "Alemanha"))
+
+tab_opt_comp <- tibble(
+  Metodo = c(
+    "tidysynth padrão (Restrito J = 6, 6 janelas)",
+    "tidysynth LOO sem EUA (Restrito J = 5, 6 janelas)",
+    "Multi-start global (Restrito J = 6, 6 janelas)",
+    "Formulação convexa global (Restrito J = 6, 147m, V = I)"
+  ),
+  RMSPE_Pre = fmt_br(c(rmspe_ts_full, rmspe_ts_noEUA, rmspe_ms_full, rmspe_conv), 4),
+  Pesos = c(
+    "Bélgica (0,808); EUA (0,192)",
+    "Bélgica (0,715); México (0,285)",
+    paste0("Bélgica (", fmt_br(ms_core_6win$w["Belgica"], 3), "); México (", fmt_br(ms_core_6win$w["Mexico"], 3), ")"),
+    paste0("Bélgica (", fmt_br(conv_core$w["Belgica"], 3), "); México (", fmt_br(conv_core$w["Mexico"], 3), "); Chile (", fmt_br(conv_core$w["Chile"], 3), ")")
+  )
+)
+
+tex_opt <- knitr::kable(
+  tab_opt_comp,
+  format    = "latex",
+  booktabs  = TRUE,
+  position  = "H",
+  align     = c("l", "r", "l"),
+  col.names = c("Procedimento Numérico", "RMSPE Pré", "Pesos Principais"),
+  caption   = "Diagnóstico de Ótimo Local na Otimização Aninhada vs. Formulação Convexa (Painel Restrito)"
+)
+
+tex_opt <- sub(
+  "{lrl}",
+  "{lr>{\\raggedright\\arraybackslash}p{4.8cm}}",
+  tex_opt,
+  fixed = TRUE
+)
+
+tex_opt <- sub(
+  "\\begin{table}[H]",
+  "\\begin{table}[H]\\footnotesize\\setlength{\\tabcolsep}{4.5pt}",
+  tex_opt,
+  fixed = TRUE
+)
+
+cat(tex_opt, "\n")
+```
+
+Como ilustrado na Tabela 14, o otimizador padrão de ponto inicial único do `tidysynth` com seis janelas no Painel Restrito ($J = 6$) estacionava em um ótimo local com $\text{RMSPE}_{\text{pré}} =$ `r fmt_br(rmspe_ts_full, 4)` (Bélgica 0,808; EUA 0,192), razão pela qual a remoção dos EUA aparentava reduzir o erro pré-tratamento para `r fmt_br(rmspe_ts_noEUA, 4)`. Ao aplicar múltiplos pontos iniciais (*multi-start*), o ótimo global das seis janelas já atribuía peso zero aos EUA ($\text{RMSPE}_{\text{pré}} =$ `r fmt_br(rmspe_ms_full, 4)`), aproximando-se do mínimo convexo global obtido diretamente com $\mathbf{V} = \mathbf{I}_{147}$ (`r fmt_br(rmspe_conv, 4)`). Ademais, verificou-se com precisão de quatro casas decimais que os valores próximos de $\text{MSPE}_{\text{pré}}$ para Bélgica (`r fmt_br(sig_ts_audit$pre_mspe[sig_ts_audit$unit_name == "Belgica"], 4)`) e Alemanha (`r fmt_br(sig_ts_audit$pre_mspe[sig_ts_audit$unit_name == "Alemanha"], 4)`) nessa tabela auxiliar decorriam apenas de coincidência no arredondamento a duas casas decimais (6,59).
+
+{{< pagebreak >}}
+
+## A.2 Metadados das Séries Extraídas do FRED/OCDE
+
+Todas as séries foram extraídas via API do FRED com o pacote `fredr` em ambiente `renv` (`set.seed(23)`), com data de corte da análise em `r format(Sys.Date(), "%d/%m/%Y")`.
+
+```{r}
+#| results: asis
+
+tab_reprod <- tibble(
+  Pais   = names(paises_ids),
+  Codigo = unname(paises_ids)
+) %>%
+  left_join(cobertura, by = c("Pais" = "pais")) %>%
+  mutate(
+    Escopo = case_when(
+      grepl("PRINTO01", Codigo) ~ "ISIC B+C+D (Ind. Geral)",
+      grepl("PRMNTO01", Codigo) ~ "ISIC C (Manufatura)",
+      grepl("PRINTO02", Codigo) ~ "ISIC B+C+D+F (c/ Constr.)",
+      TRUE                      ~ "Outro"
+    ),
+    Papel = case_when(
+      Pais == "Brasil"                               ~ "Unidade Tratada",
+      Pais == "Islandia"                             ~ "Excluído (Lacuna 2018)",
+      Pais %in% c("Costa_Rica", "Indonesia", "Africa_do_Sul") ~ "Excluído (Escopo Setorial)",
+      Pais == "Irlanda"                              ~ "Excluído (SNA 2008)",
+      Pais %in% c("Luxemburgo", "Russia", "Turquia") ~ "Excluído (Inst./Serv.)",
+      Pais %in% pool_E6                              ~ "Principal e Restrito (J=6)",
+      Pais %in% c("Coreia_do_Sul", "Japao")          ~ "Principal e Restrito+Ásia",
+      TRUE                                           ~ "Painel Principal (J=31)"
+    ),
+    Periodo = paste0(format(data_min, "%m/%Y"), "–", format(data_max, "%m/%Y")),
+    Pais    = coalesce(nomes_paises_pt_all[Pais], gsub("_", " ", Pais))
+  ) %>%
+  select(Pais, Codigo, Escopo, Periodo, n_obs, Papel)
+
+tex_reprod <- knitr::kable(
+  tab_reprod,
+  format    = "latex",
+  booktabs  = TRUE,
+  position  = "H",
+  linesep   = "",
+  col.names = c("País", "Código FRED", "Cobertura Setorial", "Janela (2002–19)", "Obs.", "Papel no Estudo"),
+  caption   = "Metadados das 40 Séries Extraídas do FRED/OCDE para Reprodutibilidade do Painel"
+)
+
+tex_reprod <- sub(
+  "\\begin{table}[H]",
+  "\\begin{table}[H]\\scriptsize\\setlength{\\tabcolsep}{3pt}\\renewcommand{\\arraystretch}{0.88}",
+  tex_reprod,
+  fixed = TRUE
+)
+
+cat(tex_reprod, "\n")
+```
+
+{{< pagebreak >}}
+
+# Referências
+
+- Abadie, A. (2021). Using Synthetic Controls: Feasibility, Data Requirements, and Methodological Aspects. *Journal of Economic Literature*, 59(2), 391–425. https://doi.org/10.1257/jel.20191450
+- Abadie, A., Diamond, A., & Hainmueller, J. (2010). Synthetic Control Methods for Comparative Case Studies: Estimating the Effect of California's Tobacco Control Program. *Journal of the American Statistical Association*, 105(490), 493–505. https://doi.org/10.1198/jasa.2009.ap08746
+- Abadie, A., Diamond, A., & Hainmueller, J. (2015). Comparative Politics and the Synthetic Control Method. *American Journal of Political Science*, 59(2), 495–510. https://doi.org/10.1111/ajps.12116
+- Abadie, A., & L'Hour, J. (2021). A Penalized Synthetic Control Estimator for Disaggregated Data. *Journal of the American Statistical Association*, 116(536), 1817–1834. https://doi.org/10.1080/01621459.2021.1971535
+- Acemoglu, D., & Ucer, M. (2015). The Ups and Downs of Turkish Growth, 2002–2015: Political Dynamics, the European Union and the Institutional Slide. *NBER Working Paper* No. 21608. https://doi.org/10.3386/w21608
+- Baffes, J., Kose, M. A., Ohnsorge, F., & Stocker, M. (2015). *The Great Plunge in Oil Prices: Causes, Consequences, and Policy Responses*. World Bank Policy Research Note PRN/15/01. https://doi.org/10.1596/94725
+- Bai, J., & Perron, P. (1998). Estimating and Testing Linear Models with Multiple Structural Changes. *Econometrica*, 66(1), 47–78. https://doi.org/10.2307/2998540
+- Barbosa Filho, F. de H. (2017). A crise econômica de 2014/2017. *Estudos Avançados*, 31(89), 51–60. https://revistas.usp.br/eav/pt_BR/article/view/132416
+- Baumeister, C., & Kilian, L. (2016). Forty Years of Oil Price Fluctuations: Why the Price of Oil May Still Surprise Us. *Journal of Economic Perspectives*, 30(1), 139–160. https://doi.org/10.1257/jep.30.1.139
+- BBC News Brasil. (2020, 11 de março). *Coronavírus: OMS declara pandemia*. https://www.bbc.com/portuguese/geral-51842518
+- Chernozhukov, V., Wüthrich, K., & Zhu, Y. (2021). An Exact and Robust Conformal Inference Method for Counterfactual and Synthetic Controls. *Journal of the American Statistical Association*, 116(536), 1849–1864. https://doi.org/10.1080/01621459.2021.1920957
+- Comitê de Datação de Ciclos Econômicos (CODACE), FGV IBRE. (2015). *Comunicado de Datação de Ciclos Trimestrais Brasileiros (Agosto de 2015)*. Fundação Getulio Vargas. https://portalibre.fgv.br/codace
+- Comitê de Datação de Ciclos Econômicos (CODACE), FGV IBRE. (2020). *Comunicado de Datação de Ciclos Mensais Brasileiros (29 de junho de 2020)*. Fundação Getulio Vargas. https://portalibre.fgv.br/codace
+- De Freitas, M. C. P. (2009). Os efeitos da crise global no Brasil: aversão ao risco e preferência pela liquidez no mercado de crédito. *Estudos Avançados*, 23(66), 125–145. https://doi.org/10.1590/S0103-40142009000200011
+- Ferman, B., & Pinto, C. (2021). Synthetic Controls with Imperfect Pre-Treatment Fit. *Quantitative Economics*, 12(4), 1197–1221. https://doi.org/10.3982/QE1596
+- Ferman, B., Pinto, C., & Possebom, V. (2020). Cherry Picking with Synthetic Controls. *Journal of Policy Analysis and Management*, 39(2), 510–532. https://doi.org/10.1002/pam.22206
+- Firpo, S., & Possebom, V. (2018). Synthetic Control Method: Inference, Sensitivity Analysis and Confidence Sets. *Journal of Causal Inference*, 6(2), 1–26. https://doi.org/10.1515/jci-2016-0026
+- FitzGerald, J. (2018). National Accounts for a Global Economy: The Case of Ireland. *Trinity Economics Papers*, Working Paper No. 0418, Trinity College Dublin. http://www.tcd.ie/Economics/TEP_Papers/TEP0418.pdf
+- G1. (2018, maio). *Greve de caminhoneiros: cobertura em tempo real*. Globo.com. https://g1.globo.com/economia/ao-vivo/greve-de-caminhoneiros-maio-de-2018.ghtml
+- G1. (2020, 11 de março). *OMS declara pandemia de coronavírus*. Globo.com. https://g1.globo.com/bemestar/coronavirus/noticia/2020/03/11/oms-declara-pandemia-de-coronavirus.ghtml
+- Krugman, P. (2016, 12 de julho). *Leprechaun economics: Ireland reports 26 percent growth!* \[Postagem no Twitter/X\]. https://twitter.com/paulkrugman/status/752841032870551552
+- Lane, P. R. (2012). The European Sovereign Debt Crisis. *Journal of Economic Perspectives*, 26(3), 49–68. https://doi.org/10.1257/jep.26.3.49
+- Organisation for Economic Co-operation and Development (OECD). *Main Economic Indicators (MEI): Production of Total Industry / Total Manufacturing* \[Base de dados; série `BRAPRINTO01GPSAM` e séries internacionais listadas na Tabela 15 do Apêndice\]. Extraído via Federal Reserve Economic Data (FRED), Federal Reserve Bank of St. Louis, em `r format(Sys.Date(), "%d/%m/%Y")`. https://fred.stlouisfed.org/
+- van der Voort, N., & Vanclay, F. (2015). Social impacts of earthquakes caused by gas extraction in the Province of Groningen, The Netherlands. *Environmental Impact Assessment Review*, 50, 1–15. https://doi.org/10.1016/j.eiar.2014.08.008
+- World Bank. *Services, value added (% of GDP) — Luxembourg* \[World Development Indicators / OECD National Accounts\]. https://data.worldbank.org/indicator/NV.SRV.TOTL.ZS?locations=LU
