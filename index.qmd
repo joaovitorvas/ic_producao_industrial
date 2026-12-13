@@ -15,6 +15,10 @@ A série mensal de produção física industrial brasileira (PIM-PF / IBGE) pass
 
 ## Navegação pelos Cadernos do Projeto
 
+### Relatórios (PDF)
+- **[Relatório 1: Impacto da Grande Recessão Brasileira (2014–2016) com Controle Sintético (PDF)](relatorio/relatorio.pdf){target="_blank"}**  
+  Relatório consolidado em PDF reunindo a análise exploratória atualizada (2002–2026), a depuração do *donor pool* da OCDE/FRED, a estimação do Controle Sintético (`PRINTO01`, Core $J = 6$ e Expandido $J = 8$), os testes de validação (placebos no espaço, razão de MSPE, *backdating* para 2012 e *leave-one-out*), apêndice de reprodutibilidade e referências completas.
+
 ### Análises Empíricas
 - **[1. Análise Exploratória e Modelos Iniciais](analises/01_exploratoria.qmd)**  
   Visualização da série histórica (2002–presente), justificativa econômica das quebras estruturais, decomposição sazonal-tendência via LOESS (STL) e ajuste de modelos determinísticos preliminares.

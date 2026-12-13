@@ -1,6 +1,8 @@
 project:
   type: website
   output-dir: _site
+  resources:
+    - relatorio/relatorio.pdf
   render:
     - index.qmd
     - analises/*.qmd
@@ -21,6 +23,11 @@ website:
     left:
       - href: index.qmd
         text: Início
+      - text: "Relatórios"
+        menu:
+          - href: relatorio/relatorio.pdf
+            text: "Relatório 1: Controle Sintético (PDF)"
+            target: _blank
       - text: "Análises"
         menu:
           - href: analises/01_exploratoria.qmd
@@ -40,7 +47,7 @@ website:
         href: https://github.com/joaovitorvas/ic_producao_industrial
         aria-label: GitHub
   page-footer:
-    left: "João Vítor Vasconcelos Lima — Iniciação Científica (IME-USP)"
+    left: "João Vitor Vasconcelos Lima — Iniciação Científica (IME-USP)"
     right: "Orientação: Profª. Dra. Airlane Pereira Alencar"
 
 lang: pt-BR

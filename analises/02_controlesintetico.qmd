@@ -1,12 +1,12 @@
 ---
-title: "Impacto da Crise de 2014 com Variáveis de Controle Sintético"
+title: "Impacto da Grande Recessão Brasileira (2014–2016) com Variáveis de Controle Sintético"
 ---
 
 # Justificativas e desenho do estudo
 
 Para estimar o efeito causal da **Grande Recessão Brasileira (2014–2016)** sobre a produção industrial física, aplicamos o Método de Controle Sintético seguindo os requisitos metodológicos de Abadie (2021) e Ferman & Pinto (2021):
 
-1. **Datação da Intervenção e Antecipação (`Abril/2014`):** Segundo o Comitê de Datação de Ciclos Econômicos (CODACE/FGV) e Barbosa Filho (2017), a recessão brasileira teve início formal no **2º trimestre de 2014** (abril de 2014), acumulando quedas sucessivas já entre março e junho de 2014. 
+1. **Datação da Intervenção e Antecipação (`Abril/2014`):** Segundo o Comitê de Datação de Ciclos Econômicos (CODACE/FGV) e Barbosa Filho (2017), a recessão brasileira teve início formal no **2º trimestre de 2014** (abril de 2014), acumulando quedas sucessivas já entre março e junho de 2014.  
 Fixar a intervenção apenas no final de 2014 violaria a hipótese de ausência de antecipação/efeito pré-tratamento (Abadie, 2021, Seção 3.3), contaminando os preditores com os primeiros meses da própria recessão.
 
 2. **Normalização pela Média:** Normalizamos a série de cada país pela sua própria **média de todo o período pré-intervenção ($t \le T_0$)**, eliminando diferenças arbitrárias de escala sem distorcer a inclinação relativa no período pós-intervenção.
@@ -15,6 +15,8 @@ Fixar a intervenção apenas no final de 2014 violaria a hipótese de ausência 
 #| cache: false
 #| message: false
 #| warning: false
+
+set.seed(23)
 
 library(fredr)
 library(tidyverse)
@@ -48,7 +50,7 @@ t_pre        <- t_tratamento - 1     # Mar/2014 = 147 (último mês pré-interve
 
 ## Dados e Construção do Painel Amplo de Doadores
 
-Para construir o painel internacional comparável, realizamos um levantamento exaustivo no banco de dados do **FRED (Federal Reserve Bank of St. Louis)**, extraindo todas as séries harmonizadas da **OCDE (Main Economic Indicators - MEI)** de variação percentual mensal com ajuste sazonal (`Growth Rate Previous Period, Seasonally Adjusted Monthly - GPSAM`).
+Para construir o painel internacional comparável, foi feito um levantamento no banco de dados do **FRED (Federal Reserve Bank of St. Louis)**, extraindo todas as séries harmonizadas da **OCDE (Main Economic Indicators - MEI)** de variação percentual mensal com ajuste sazonal (`Growth Rate Previous Period, Seasonally Adjusted Monthly - GPSAM`).
 
 O indicador padrão da indústria geral (`PRINTO01GPSAM`) cobre a produção total da indústria excluindo a construção civil (seções B, C e D da classificação ISIC Rev. 4). Nos casos de países em que a série de indústria geral não está disponível mensalmente na base da OCDE/FRED (África do Sul e Indonésia), recorremos à série de manufatura total (`PRMNTO01GPSAM`). Na Costa Rica, a série disponível abrange a indústria incluindo construção (`CRIPRINTO02GPSAM`).
 
@@ -228,7 +230,7 @@ ggplot(df_bra_completo, aes(x = date, y = value_norm)) +
 ```
 
 
-## Painel Empírico Comparativo dos Candidatos a Doador
+## Painel Descritivo dos candidatos a doador
 
 Abaixo computamos para cada país: (i) o coeficiente de correlação de Pearson com a trajetória brasileira durante o período pré-intervenção ($r_{\text{pré}}$); (ii) o nível do índice no último mês pré-tratamento (Mar/2014); (iii) o nível ao término da recessão brasileira (Dez/2016); (iv) a variação percentual acumulada entre Mar/2014 e Dez/2016 ($\Delta\%_{\text{2014--2016}}$); e (v) o desvio-padrão pré-tratamento ($\sigma_{\text{pré}}$).
 
@@ -300,7 +302,7 @@ ggplot(painel_preparado, aes(x = date, y = value_norm, group = pais)) +
 
 # Avaliação Econométrica da Comparabilidade País a País
 
-A literatura metodológica sobre Controle Sintético (Abadie et al., 2010, 2015; Abadie, 2021; Ferman & Pinto, 2021) adverte categoricamente contra a inclusão ingênua de todas as unidades disponíveis em um *donor pool*. A inclusão indiscriminada de doadores produz **sobreajuste no período pré-intervenção (*overfitting*)**, viés de interpolação e estimativas espúrias do efeito de tratamento se os doadores estiverem sujeitos a choques macroeconômicos ou estruturais não compartilhados pela unidade tratada.
+A literatura metodológica sobre Controle Sintético (Abadie et al., 2010, 2015; Abadie, 2021; Ferman & Pinto, 2021) adverte a inclusão ingênua de todas as unidades disponíveis em um *donor pool*. A inclusão indiscriminada de doadores produz **sobreajuste no período pré-intervenção (*overfitting*)**, viés de interpolação e estimativas espúrias do efeito de tratamento se os doadores estiverem sujeitos a choques macroeconômicos ou estruturais não compartilhados pela unidade tratada.
 
 Definimos abaixo uma rotina gráfica padronizada para inspecionar visualmente cada uma das séries em comparação direta com a indústria brasileira:
 
@@ -359,15 +361,17 @@ plot_pais <- function(nome_pais) {
 }
 ```
 
-A seguir, analisamos cada um dos 39 países candidatos, justificando detalhadamente os motivos econométricos e teóricos que fundamentam sua inclusão ou exclusão do *donor pool*.
+A seguir, analisamos cada um dos 39 países candidatos, justificando os motivos econométricos e teóricos que fundamentam sua inclusão ou exclusão do *donor pool*.
 
 ## Bloco 1: Exportadores Primários de Petróleo e Gás (Choque do Brent em 2014–2015)
 
-Entre junho de 2014 e o início de 2016, a cotação do barril de petróleo Brent colapsou de aproximadamente **US\$ 115 para menos de US\$ 35**, configurando um severo choque negativo exógeno nos termos de troca de economias petroleiras. Incluir esses países contaminaria o contrafactual com os efeitos diretos desse colapso setorial:
+Entre junho de 2014 e o início de 2016, a cotação internacional do barril de petróleo cru Brent despencou de aproximadamente **US\$ 115 para menos de US\$ 35** (queda acumulada de 55% a 70%). Conforme demonstrado empiricamente por [Baumeister & Kilian (2016, pp. 142–148)](https://doi.org/10.1257/jep.30.1.139) e [Baffes et al. (2015, pp. 11–13)](https://doi.org/10.1596/94725), essa contração histórica decorreu predominantemente de uma combinação de choques cumulativos de oferta (expansão do *tight oil/shale* norte-americano e areias betuminosas canadenses), resiliência da produção de produtores não-OPEP e a mudança de regime estratégico da OPEP em novembro de 2014, que optou por não cortar quotas para defender *market share*. Segundo a decomposição estrutural de Baumeister & Kilian (2016), cerca de dois terços do choque foram determinados por fatores de oferta e expectativas produtivas, e apenas um terço por desaceleração da demanda agregada mundial.
+
+Baffes et al. (2015, p. 11) destacam que choques de termos de troca dessa magnitude impõem severa retração de demanda doméstica, desvalorização cambial aguda e compressão massiva de gastos de capital (*capex*) nas indústrias extrativas e manufaturas a montante. Incluir economias petroleiras no *donor pool* contaminaria frontalmente o contrafactual do Brasil no período pós-intervenção ($t > T_0$), violando a premissa de ausência de choques idiossincráticos não compartilhados ([Abadie, 2021, p. 394](https://doi.org/10.1257/jel.20191450)):
 
 1. **Canadá (`CANPRINTO01GPSAM`):**
-   - *Estrutura:* Economia intensiva na extração e refino de areias betuminosas em Alberta. A queda do petróleo deprimiu brutalmente os investimentos no setor extrativo canadense em 2015.
-   - *Correlação prévia:* Fraca e negativa ($r_{\text{pré}} = -0,189$). A dinâmica industrial é estreitamente atrelada ao ciclo manufatureiro e automotivo dos EUA.
+   - *Estrutura e Choque:* Economia intensiva na extração e refino de areias betuminosas (*oil sands*) em Alberta. Conforme Baffes et al. (2015, p. 11, 23), os projetos de *oil sands* canadenses demandavam preços de equilíbrio (*break-even*) elevados, entre US\$ 80 e US\$ 90 por barril. Com a cotação abaixo de US\$ 50, o setor extrativo cortou mais de 30% dos investimentos em exploração em 2015, provocando contração direta no PIB real canadense no 1º e 2º trimestres de 2015 (-1,0% e -0,4% em taxas anualizadas).
+   - *Correlação prévia:* Fraca e negativa ($r_{\text{pré}} = -0,189$). A dinâmica industrial canadense é estreitamente atrelada ao ciclo manufatureiro e automotivo dos EUA, exibindo comportamento incompatível com a indústria de transformação brasileira.
 
 ```{r}
 #| cache: true
@@ -380,8 +384,8 @@ plot_pais("Canada")
 ```
 
 2. **Colômbia (`COLPRINTO01GPSAM`):**
-   - *Estrutura:* O petróleo representava mais de 50% da pauta exportadora colombiana em 2014. A desvalorização cambial drástica do peso colombiano pós-2014 e a compressão fiscal distorcem o comportamento pós-tratamento.
-   - *Risco:* Embora apresente alta correlação prévia ($r_{\text{pré}} = 0,918$), a contração na atividade petrolífera após meados de 2014 confunde o choque doméstico brasileiro com o choque global de combustíveis fósseis.
+   - *Estrutura e Vulnerabilidade:* Conforme Baffes et al. (2015, p. 28), os hidrocarbonetos representavam mais de 50% da pauta exportadora colombiana e cerca de 20% das receitas fiscais correntes em 2014. O choque no barril provocou uma desvalorização nominal superior a 30% no peso colombiano entre 2014 e 2015, seguida de severa contração fiscal e paralisia em novos investimentos de perfuração.
+   - *Risco Econométrico:* Embora apresente forte correlação prévia ($r_{\text{pré}} = 0,918$), a inclusão da Colômbia atribuiria ao contrafactual uma queda industrial decorrente de um choque de termos de troca nos combustíveis fósseis, confundindo a recessão de demanda e política doméstica brasileira com o choque petrolífero exógeno (Abadie, 2021).
 
 ```{r}
 #| cache: true
@@ -394,8 +398,8 @@ plot_pais("Colombia")
 ```
 
 3. **Noruega (`NORPRINTO01GPSAM`):**
-   - *Estrutura:* O setor de óleo e gás no Mar do Norte domina o índice de produção industrial geral (`PRINTO01`). A série norueguesa apresenta tendência secular de esgotamento e manutenção em plataformas maduras, correlacionando-se negativamente com o Brasil ($r_{\text{pré}} = -0,767$).
-   - *Diagnóstico:* Totalmente incompatível com o perfil industrial diversificado da indústria de transformação brasileira.
+   - *Estrutura:* O setor de óleo e gás no Mar do Norte domina o índice geral de produção física (`PRINTO01`). Como analisado por Baffes et al. (2015) e Baumeister & Kilian (2016), campos marítimos *offshore* de alto custo sofreram drástica desaceleração de projetos com a queda de preços.
+   - *Diagnóstico:* Além da sensibilidade direta ao Brent, a série norueguesa apresenta tendência secular de esgotamento e desativação de poços maduros, correlacionando-se negativamente com o Brasil ($r_{\text{pré}} = -0,767$) e sendo estruturalmente inadequada para espelhar a manufatura brasileira.
 
 ```{r}
 #| cache: true
@@ -408,8 +412,8 @@ plot_pais("Noruega")
 ```
 
 4. **Rússia (`RUSPRINTO01GPSAM`):**
-   - *Estrutura:* Além do choque no barril de petróleo em 2014, a economia russa sofreu **sanções econômicas internacionais severas** impostas pelos EUA e União Europeia em 2014 após a anexação da Crimeia, culminando em crise cambial do rublo.
-   - *Diagnóstico:* Choque geopolítico e financeiro simultâneo não compartilhado pelo Brasil, violando a hipótese de controle não contaminado por choques externos idiossincráticos.
+   - *Estrutura e Duplo Choque:* A Rússia sofreu uma tempestade perfeita em 2014: ao choque petrolífero — cujos modelos de vetores autorregressivos estruturais (SVAR) indicam perda de 0,8% a 2,5% no produto para cada 10% de queda no preço do petróleo ([Baffes et al., 2015, p. 26](https://doi.org/10.1596/94725)) — somaram-se **severas sanções econômicas e financeiras multilaterais** impostas pelos EUA e União Europeia em 2014 após a anexação da Crimeia, culminando no colapso de quase 50% do rublo e em crise de liquidez bancária.
+   - *Diagnóstico:* Choque geopolítico e financeiro estritamente idiossincrático, não compartilhado pelo Brasil, cuja presença violaria gravemente a hipótese fundamental de estabilidade dos controles sintéticos (Abadie, 2021).
 
 ```{r}
 #| cache: true
@@ -423,11 +427,13 @@ plot_pais("Russia")
 
 ## Bloco 2: Epicentros da Crise da Dívida Soberana Europeia (2011–2013)
 
-Os países da periferia da Zona do Euro enfrentaram crises bancárias, resgates financeiros (troika BCE/FMI/CE) e contrações fiscais austeras no triênio anterior a 2014. O início da recuperação cíclica desses países coincide justamente com a recessão brasileira (2014–2016), gerando correlações invertidas espúrias:
+Os países da periferia da Zona do Euro enfrentaram crises fiscais e financeiras de magnitude sistêmica no triênio 2010–2013. Como teorizado por [Lane (2012, pp. 49–65)](https://doi.org/10.1257/jep.26.3.49), essas economias foram assoladas pelo nexo vicioso soberano-bancário (*diabolic loop* ou *doom loop*), congelamento do crédito interbancário transfronteiriço e pacotes de austeridade fiscal supervisionados pela Troika (BCE, FMI e Comissão Europeia). 
+
+Esse processo gerou uma **divergência cíclica radical** em relação ao Brasil: enquanto os países periféricos atingiram o fundo do poço recessivo entre o final de 2012 e o início de 2014 — iniciando uma recuperação técnica exatamente a partir de 2014 sob o guarda-chuva de liquidez do BCE (*Outright Monetary Transactions* de Mario Draghi) —, o Brasil ingressou em sua mais profunda recessão histórica em abril de 2014 ($T_0$). A inclusão desses países geraria correlações invertidas e projeções contrafactuais espúrias:
 
 5. **Grécia (`GRCPRINTO01GPSAM`):**
-   - *Estrutura:* Colapso cumulativo sem precedentes de mais de 25% na atividade industrial durante a crise da dívida soberana e memorandos de ajuste ($r_{\text{pré}} = -0,685$).
-   - *Diagnóstico:* Ao atingir o fundo do poço em 2013–2014, o índice grego iniciou lenta recuperação técnica (+8,6% entre 2014 e 2016), comportamento oposto ao colapso industrial brasileiro.
+   - *Estrutura e Trajetória:* Sofreu colapso cumulativo sem precedentes de mais de 25% na atividade industrial durante a crise da dívida soberana e memorandos de ajuste, gerando correlação prévia fortemente negativa com o Brasil ($r_{\text{pré}} = -0,685$).
+   - *Divergência Cíclica:* Ao atingir o piso recessivo em 2013–2014, o índice grego iniciou lenta recuperação técnica (+8,6% entre 2014 e 2016, [Lane, 2012](https://doi.org/10.1257/jep.26.3.49)), trajetória diametralmente oposta ao colapso industrial brasileiro no período pós-intervenção.
 
 ```{r}
 #| cache: true
@@ -440,8 +446,8 @@ plot_pais("Grecia")
 ```
 
 6. **Espanha (`ESPPRINTO01GPSAM`):**
-   - *Estrutura:* Estresse bancário e recessão em duplo mergulho (*double-dip recession*) até 2013, seguida de forte recuperação cíclica (+6,6% em 2014–2016).
-   - *Correlação prévia:* Fortemente negativa ($r_{\text{pré}} = -0,514$), tornando-a inadequada para espelhar a dinâmica pré-intervenção brasileira.
+   - *Estrutura:* Recessão em duplo mergulho (*double-dip recession*) e crise bancária profunda no setor de caixas econômicas (*cajas*) até meados de 2013 ([Lane, 2012, p. 58](https://doi.org/10.1257/jep.26.3.49)).
+   - *Comportamento Pós-2014:* Com o saneamento bancário e retomada da competitividade externa, a produção espanhola expandiu-se com vigor (+6,6% em 2014–2016). Apresenta correlação prévia marcadamente negativa ($r_{\text{pré}} = -0,513$), inviabilizando sua utilização como unidade contrafactual.
 
 ```{r}
 #| cache: true
@@ -454,7 +460,8 @@ plot_pais("Espanha")
 ```
 
 7. **Portugal (`PRTPRINTO01GPSAM`):**
-   - *Estrutura:* Programa de resgate financeiro sob a troika até maio de 2014, gerando severa depressão na demanda interna no pré-período ($r_{\text{pré}} = -0,540$).
+   - *Estrutura:* Esteve sob estrito programa de assistência financeira internacional da Troika até maio de 2014, com severa depressão na demanda interna e desemprego no pré-período ($r_{\text{pré}} = -0,540$).
+   - *Recuperação:* A saída do programa em 2014 deflagrou recuperação cíclica manufatureira (+5,5% entre 2014 e 2016), configurando trajetória pós-tratamento ascendente divergente da contração brasileira.
 
 ```{r}
 #| cache: true
@@ -467,7 +474,8 @@ plot_pais("Portugal")
 ```
 
 8. **Itália (`ITAPRINTO01GPSAM`):**
-   - *Estrutura:* Crise política e fiscal com austeridade de Monti em 2011–2013, estagnação de produtividade crônica e correlação prévia negativa com o Brasil ($r_{\text{pré}} = -0,498$).
+   - *Estrutura:* Forte compressão fiscal durante o governo Monti (2011–2013), estagnação crônica da produtividade total dos fatores e correlação prévia negativa com o Brasil ($r_{\text{pré}} = -0,498$).
+   - *Recuperação:* Iniciou lenta reativação industrial a partir de meados de 2014 (+6,8% acumulado em 2014–2016), mantendo descompasso cíclico estrutural com a crise brasileira.
 
 ```{r}
 #| cache: true
@@ -482,8 +490,9 @@ plot_pais("Italia")
 ## Bloco 3: Distorções Estatísticas, Paraísos Fiscais e Efeitos Regulatórios Específicos
 
 9. **Irlanda (`IRLPRINTO01GPSAM`):**
-   - *Distorção:* O caso irlandês é o exemplo clássico de distorção estatística conhecido como *"Leprechaun economics"* (Krugman, 2016). Em 2015, grandes conglomerados transnacionais de tecnologia e farmacêutica reclassificaram seus ativos de propriedade intelectual na Irlanda e utilizaram esquemas de *contract manufacturing* (onde bens manufaturados no exterior são registrados na balança irlandesa).
-   - *Resultado empírico:* O índice de produção industrial irlandês disparou **+36,2%** entre 2014 e 2016 e alcançou 212,3 pontos (mais que o dobro da média pré-tratamento), constituindo um aberrante *outlier* contábil.
+   - *Distorção e Base Teórica:* O caso irlandês é a manifestação empírica paradigmática do que Paul Krugman denominou *"Leprechaun economics"*, detalhadamente dissecado por [FitzGerald (2018, p. 2, 16, 21)](https://www.tcd.ie/Economics/TEP_Papers/TEP0418.pdf) em *National Accounts for a Global Economy: the Case of Ireland*. Sob a vigência do SNA 2008 / ESA 2010, os investimentos em Propriedade Intelectual (PI) passaram a compor o estoque de capital e o PIB, interagindo com as estratégias de elisão fiscal de conglomerados de tecnologia e farmacêutica dos EUA sediados em Dublin (atraídos pela alíquota corporativa de 12,5%).
+   - *Mecanismo de Contract Manufacturing:* Mercadorias fisicamente produzidas em terceiros países (ex.: Ásia) foram computadas como exportações e produção industrial da Irlanda pela simples titularidade jurídica da PI, sem contratação correspondente de mão de obra fabril local. Conforme documentado por FitzGerald (2018, Tabela 5, p. 21), em 2015 o PIB nominal da Irlanda cresceu **+25,7%** (+€ 50,0 bilhões), as exportações nominais saltaram **+30,1%** (+€ 66,1 bilhões) e a depreciação do capital aumentou **+80,9%** (+€ 23,9 bilhões).
+   - *Resultado empírico:* O índice de produção industrial irlandês reportado no FRED disparou **+36,2%** entre 2014 e 2016 e atingiu 212,3 pontos (mais que o dobro da média pré-tratamento), constituindo um aberrante *outlier* contábil decorrente de arbitragem tributária, sem aderência à capacidade física de transformação manufatureira.
 
 ```{r}
 #| cache: true
@@ -496,8 +505,9 @@ plot_pais("Irlanda")
 ```
 
 10. **Holanda / Países Baixos (`NLDPRINTO01GPSAM`):**
-    - *Efeito regulatório:* O campo de extração de gás natural de **Groningen** — um dos maiores da Europa — causou repetidos abalos sísmicos induzidos, forçando o parlamento holandês a aprovar sucessivos cortes compulsórios na extração entre 2013 e 2015.
-    - *Diagnóstico:* A série holandesa de indústria total é distorcida por decisões regulatórias ambientais na extração de gás, desvinculada das condições de demanda industrial manufatureira.
+    - *Efeito regulatório e sismicidade induzida:* A série holandesa de indústria total é amplamente influenciada pelo megacampo de extração de gás natural de **Groningen** — a maior bacia gasífera da Europa Ocidental. Como demonstrado por [van der Voort & Vanclay (2015, p. 1, 3, 13)](https://doi.org/10.1016/j.eiar.2014.08.008), a extração intensiva acumulada operada pela NAM (Shell e ExxonMobil) desencadeou severa sismicidade induzida na província, culminando no destrutivo terremoto de Huizinge em agosto de 2012 ($M_L = 3.6$).
+    - *Tetos compulsórios de produção:* Em janeiro de 2013, o relatório da autoridade nacional de mineração (*Staatstoezicht op de Mijnen* - SodM, 2013) estabeleceu o nexo causal irrevogável entre a taxa de extração e o risco geológico/humano, recomendando cortes imediatos. Diante do colapso da legitimidade pública, em 17 de janeiro de 2014 o Ministro de Assuntos Econômicos (Henk Kamp) impôs tetos compulsórios decrescentes de extração (redução de 53,9 para 42,5 bilhões de m³ em 2014, com cortes adicionais nos anos seguintes).
+    - *Diagnóstico econométrico:* A subsequente retração na produção industrial da Holanda pós-2013 decorre puramente de imposições de segurança ambiental e decisões político-regulatórias de fechamento de poços, sendo totalmente desvinculada de forças de demanda agregada ou da produtividade da indústria manufatureira.
 
 ```{r}
 #| cache: true
@@ -523,7 +533,9 @@ plot_pais("Luxemburgo")
 ```
 
 12. **Costa Rica (`CRIPRINTO02GPSAM`):**
-    - *Metodologia e choque:* A série da Costa Rica é a única no FRED que **inclui o setor de construção civil** (`PRINTO02`). Ademais, em abril de 2014 (exatamente no mesmo mês de início da recessão brasileira), a **Intel encerrou suas operações de montagem e teste de microprocessadores** em sua megafábrica na Costa Rica, gerando um choque setorial idiossincrático na indústria costarriquenha.
+    - *Incompatibilidade metodológica da série:* A série da Costa Rica disponibilizada no FRED é a única que **inclui a construção civil** no agregado (`PRINTO02 - Total Industry including Construction`), violando o princípio de comparabilidade estrita com a produção manufatureira física do Brasil (PIM-PF / IBGE).
+    - *Choque setorial idiossincrático (Intel em 2014):* Como documentado no relatório da [CEPAL (2015, p. 46, 49)](https://hdl.handle.net/11362/38214) (*La Inversión Extranjera Directa en América Latina y el Caribe*), em **abril de 2014** — coincidindo com o início da recessão brasileira ($t = T_0$) —, a multinacional norte-americana **Intel encerrou formalmente as operações de montagem e teste de microprocessadores** em sua fábrica em Heredia, eliminando 1.500 postos de trabalho e desarticulando a principal rubrica de alta tecnologia exportadora da Costa Rica (que representava historicamente cerca de 20% das vendas externas totais).
+    - *Impacto macroeconômico:* Conforme a CEPAL (2015, p. 49), os fluxos totais de IED na Costa Rica sofreram retração de **-21% em 2014** (para US$ 2.106 milhões), e a fatia absorvida pela indústria despencou para apenas 20% do total investido. A conjunção desse choque idiossincrático de desativação com a contaminação da construção civil torna a série imprópria para um contrafactual robusto.
 
 ```{r}
 #| cache: true
@@ -537,9 +549,14 @@ plot_pais("Costa_Rica")
 
 ## Bloco 4: Economias do Leste Europeu e Bálticos (Convergência Rápida e Integração Germânica)
 
-Economias em transição que ingressaram na União Europeia em 2004 e absorveram enormes influxos de investimento direto estrangeiro (IDE) das cadeias de suprimento alemãs:
+Economias em transição que ingressaram na União Europeia em maio de 2004 e absorveram enormes influxos de Investimento Estrangeiro Direto (IED) impulsionados pela **Cadeia de Suprimentos Germano-Centro-Europeia (*German-Central European Supply Chain* - GCESC)**, dissecada formalmente pelo relatório temático do [FMI (IMF, 2013, p. 3, 9–10)](https://www.imf.org/external/pubs/ft/scr/2013/cr13263.pdf) (*IMF Country Report No. 13/263*):
 
-13. **Polônia (`POLPRINTO01GPSAM`):** Crescimento industrial acelerado (+13,0% em 2014–2016) e alta volatilidade ascendente no pré-período ($\sigma_{\text{pré}} = 19,75$). Representa uma dinâmica de *catching-up* estrutural divergente da desindustrialização precoce brasileira.
+- *A Dinâmica do Grupo CE4:* O quarteto formado por Polônia, República Tcheca, Eslováquia e Hungria (CE4) integrou-se verticalmente ao complexo automotivo e mecânico da Alemanha. A conjunção entre diferenciais de custos de trabalho unitário (ULC), estabilidade macroeconômica e proximidade física gerou um salto qualitativo estrutural sem paralelo na Europa.
+- *Upgrading Tecnológico e Vantagem Comparativa (RCA):* Conforme documentado pelo FMI (2013, Tabela 1, p. 9), a Vantagem Comparativa Revelada (RCA) do CE4 em manufaturas intensivas em conhecimento mais do que dobrou entre 1995 e 2009: na República Tcheca saltou de 0,56 para 1,18; na Hungria de 0,50 para 1,18; na Eslováquia de 0,60 para 1,11; enquanto Portugal (0,60), Espanha (0,98) e Grécia (0,20) perderam ou estagnaram competitividade.
+- *Causalidade FVA $\rightarrow$ DVA:* Rahman & Zhao (2013) comprovaram econometricamente que a expansão do Valor Adicionado Estrangeiro (FVA) causou aumentos robustos no Valor Adicionado Doméstico (DVA) dessas economias, gerando um ciclo acelerado de convergência de renda (*catching-up*) e expansão fabril contínua (+2,5% a +4,5% a.a. no pré-2014).
+- *Incompatibilidade com o Brasil:* Essa trajetória de expansão fabril ancorada em cadeias globais de suprimento é diametralmente oposta à desindustrialização prematura e ao encarecimento de custos sistêmicos da indústria brasileira, gerando contrafactuais com viés expansionista artificial.
+
+13. **Polônia (`POLPRINTO01GPSAM`):** Crescimento industrial acelerado (+13,0% em 2014–2016) e alta volatilidade ascendente no pré-período ($\sigma_{\text{pré}} = 19,75$). Representa uma dinâmica de *catching-up* estrutural ancorada na GCESC (FMI, 2013), incompatível com a desindustrialização precoce brasileira.
 
 ```{r}
 #| cache: true
@@ -551,7 +568,7 @@ Economias em transição que ingressaram na União Europeia em 2004 e absorveram
 plot_pais("Polonia")
 ```
 
-14. **República Tcheca (`CZEPRINTO01GPSAM`):** Hub primário da cadeia automobilística alemã (Skoda/VW). Forte integração com o ciclo de investimento germânico.
+14. **República Tcheca (`CZEPRINTO01GPSAM`):** Hub primário da cadeia automobilística alemã (Skoda/VW). Salto de RCA de 0,56 para 1,18 em manufatura intensiva em conhecimento (FMI, 2013, p. 9) e forte integração com o ciclo de investimento germânico.
 
 ```{r}
 #| cache: true
@@ -563,7 +580,7 @@ plot_pais("Polonia")
 plot_pais("Rep_Tcheca")
 ```
 
-15. **Eslováquia (`SVKPRINTO01GPSAM`):** Maior produtora mundial de automóveis *per capita*, exibindo elevadíssima volatilidade estrutural ($\sigma_{\text{pré}} = 32,96$, índice oscilando entre 50,6 e 161,5).
+15. **Eslováquia (`SVKPRINTO01GPSAM`):** Maior produtora mundial de automóveis *per capita*, com salto de RCA de 0,60 para 1,11 (FMI, 2013) e elevadíssima volatilidade estrutural ($\sigma_{\text{pré}} = 32,97$, índice oscilando entre 50,6 e 161,5).
 
 ```{r}
 #| cache: true
@@ -575,7 +592,7 @@ plot_pais("Rep_Tcheca")
 plot_pais("Eslovaquia")
 ```
 
-16. **Hungria (`HUNPRINTO01GPSAM`):** Altamente dependente das montadoras alemãs e de incentivos fiscais setoriais.
+16. **Hungria (`HUNPRINTO01GPSAM`):** Salto de RCA de 0,50 para 1,18 (FMI, 2013), altamente dependente das montadoras alemãs (Audi, Mercedes-Benz) e de incentivos fiscais setoriais.
 
 ```{r}
 #| cache: true
@@ -673,7 +690,10 @@ plot_pais("EUA")
 plot_pais("Franca")
 ```
 
-24. **Reino Unido (`GBRPRINTO01GPSAM`):** Tendência de desindustrialização de longo prazo compensada por serviços, com correlação prévia negativa ($r_{\text{pré}} = -0,474$). Em 2016, sofreu o choque institucional do referendo do **Brexit**.
+24. **Reino Unido (`GBRPRINTO01GPSAM`):**
+   - *Descolamento prévio:* Tendência de desindustrialização madura de longo prazo compensada pelo setor de serviços financeiros, resultando em correlação prévia marcadamente negativa com o ciclo industrial brasileiro ($r_{\text{pré}} = -0,554$).
+   - *Choque institucional pós-tratamento (Brexit 2016):* Como dissecado por [Sampson (2017, p. 163, 168, 174)](https://doi.org/10.1257/jep.31.4.163) em *Brexit: The Economics of International Disintegration*, o referendo de 23 de junho de 2016 detonou um choque institucional e cambial maciço sobre a economia britânica em pleno período pós-tratamento ($t > T_0$). Nas horas seguintes, a libra esterlina depreciou aproximadamente **12%**, gerando um repasse inflacionário de **1,7 p.p.** ao consumidor e revertendo o crescimento dos salários reais de +1,5% para **-0,5%** (p. 168). A expansão anualizada do PIB desacelerou de 1,7% para 1,0% no 1º semestre de 2017, e modelos quantitativos de comércio projetam perdas estruturais de **-6,3% a -9,4% no PIB** sob efeitos dinâmicos de produtividade e restrição de IED (Dhingra et al., 2017).
+   - *Violação econométrica:* A inclusão do Reino Unido violaria frontalmente a premissa fundamental do Controle Sintético (Abadie et al., 2010; Abadie, 2021) de que as unidades do *donor pool* não devem sofrer intervenções ou choques exógenos atípicos ao longo do horizonte pós-tratamento.
 
 ```{r}
 #| cache: true
@@ -801,7 +821,12 @@ plot_pais("Indonesia")
 ## Bloco 7: Economias sob Tensões Geopolíticas e Volatilidade Cambial Aguda
 
 34. **Turquia (`TURPRINTO01GPSAM`):**
-    - *Dinâmica:* Apresenta forte correlação prévia ($r_{\text{pré}} = 0,891$), mas com volatilidade macroeconômica extrema, crises cambiais na lira turca, tentativas de golpe em 2016 e crescimento de base de crédito insustentável ($\sigma_{\text{pré}} = 21,30$).
+    - *Aparente Aderência e Risco de Sobreajuste:* A Turquia exibe forte correlação linear com a produção industrial brasileira no período pré-tratamento ($r_{\text{pré}} = 0,891$). Em uma seleção algorítmica puramente orientada a dados sem teoria estrutural, o modelo tenderia a atribuir peso substancial a esta unidade.
+    - *Reversão Institucional e Crescimento de Baixa Qualidade:* Conforme documentado exaustivamente por [Acemoglu & Ucer (2015)](https://doi.org/10.3386/w21608), a economia turca sofreu uma profunda inflexão estrutural a partir de 2007. O crescimento de alta qualidade da fase 2002–2006 — ancorado em ganhos expressivos de Produtividade Total dos Fatores (+3% a.a.) e produtividade fabril (+7% a.a.) sob a disciplina de reformas do FMI/Banco Mundial e perspectiva de adesão à UE — foi substituído por uma **reversão institucional (*institutional slide*)**:
+      1. Desmonte da Lei de Compras Públicas, com disparada de contratos isentos de licitação (de 29% para 44% dos contratos entre 2005 e 2011, [Acemoglu & Ucer, 2015, p. 16](https://doi.org/10.3386/w21608)) e canalização de recursos para a agência imobiliária estatal TOKI;
+      2. Subordinação das agências reguladoras autônomas ao controle ministerial discricionário (Decreto nº 649 de 2011);
+      3. Perda de independência do Banco Central sob pressão do executivo para cortar juros de forma artificialmente agressiva (>10 p.p.), deflagrando bolha de crédito e expansão insustentável do déficit externo financiado por capitais voláteis de curto prazo (*hot money*).
+    - *Volatilidade Extrema e Choques Idiossincráticos:* A produção turca apresenta uma das maiores dispersões pré-intervenção da amostra ($\sigma_{\text{pré}} = 21,30$). No pós-2013, o país ingressou em uma espiral de choques políticos e cambiais singulares (crise cambial da lira turca, protestos do Parque Gezi em 2013, escândalo de corrupção ministerial e a tentativa de golpe de Estado militar em julho de 2016). Incluir a Turquia violaria diretamente a premissa de ausência de choques idiossincráticos não compartilhados de [Abadie (2021, p. 394)](https://doi.org/10.1257/jel.20191450).
 
 ```{r}
 #| cache: true
@@ -855,7 +880,7 @@ plot_pais("Mexico")
 ```
 
 38. **África do Sul (`ZAFPRMNTO01GPSAM`):**
-    - *Estrutura:* Economia emergente de recursos naturais, integrante dos BRICS, com histórico de desindustrialização manufatureira relativa e desafios estruturais semelhantes ($r_{\text{pré}} = 0,596$).
+    - *Estrutura e escopo de mensuração:* Economia emergente dos BRICS com dinâmica manufatureira relevante ($r_{\text{pré}} = 0,595$), porém a série mensal disponível na OCDE/FRED (`PRMNTO01GPSAM`) cobre **apenas a indústria de transformação (ISIC Seção C)**, omitindo a indústria extrativa mineral (Seção B) e utilidades (Seção D). Por critério simétrico de homogeneidade da variável dependente (`PRINTO01GPSAM` = Seções B+C+D — mesma régua aplicada à Costa Rica e à Indonésia), a África do Sul fica fora do *Core Donor Pool* principal e é avaliada exclusivamente em teste de sensibilidade.
 
 ```{r}
 #| cache: true
@@ -884,16 +909,22 @@ plot_pais("Islandia")
 
 ---
 
-# Estimação do Controle Sintético: Especificação Principal (*Core Donor Pool*, $J=7$)
+# Estimação do Controle Sintético: Especificação Principal (*Core Donor Pool*, $J=6$)
 
 Com base na depuração econométrica fundamentada nas seções anteriores, restringimos o *donor pool* ao conjunto de doadores que satisfazem simultaneamente:
-1. **Ausência de contaminação por choques exógenos pós-intervenção:** Exclusão de exportadores primários de petróleo afetados pelo colapso do barril de Brent em 2014–2015 (Canadá, Colômbia, Noruega e Rússia) e de economias com crises cambiais/geopolíticas severas (Rússia, Turquia);
-2. **Ausência de dinâmica de reversão cíclica espúria pré-2014:** Exclusão dos epicentros da crise da dívida soberana europeia (Grécia, Espanha, Portugal e Itália), que operavam em profunda depressão prévia e iniciaram recuperação técnica precisamente em 2014–2016;
-3. **Ausência de distorções contábeis e regulatórias:** Exclusão da Irlanda (*Leprechaun economics*), Holanda (cortes compulsórios no gás de Groningen) e Costa Rica (choque da Intel e inclusão de construção);
-4. **Homogeneidade e suporte convexo:** Combinação balanceada entre economias emergentes com parque fabril e recursos naturais e potências industriais avançadas sem crise soberana aguda.
 
-O **Core Donor Pool ($J = 7$)** é composto por:
-- **América Latina & Recursos Naturais:** Chile, México e África do Sul;
+1. **Homogeneidade estrita da variável dependente (`PRINTO01GPSAM`, ISIC B+C+D):** Exclusão simétrica das unidades sem série mensal de indústria geral ex-construção na OCDE/FRED — **Costa Rica** (`CRIPRINTO02GPSAM`, que inclui construção civil, Seção F) e **África do Sul / Indonésia** (`PRMNTO01GPSAM`, restritas à manufatura, Seção C, omitindo o setor extrativo mineral e utilidades);
+
+2. **Ausência de contaminação por choques exógenos pós-intervenção:** Exclusão de exportadores primários de petróleo afetados pelo colapso do barril de Brent em 2014–2015 (Canadá, Colômbia, Noruega e Rússia) e de economias com choques cambiais, institucionais ou geopolíticos severos (Rússia, Turquia e Reino Unido);
+
+3. **Ausência de dinâmica de reversão cíclica espúria pré-2014:** Exclusão dos epicentros da crise da dívida soberana europeia (Grécia, Espanha, Portugal e Itália), que operavam em profunda depressão prévia e iniciaram recuperação técnica precisamente em 2014–2016;
+
+4. **Ausência de distorções contábeis e regulatórias:** Exclusão da Irlanda (*Leprechaun economics*), Holanda (cortes compulsórios no gás de Groningen), Luxemburgo (enclave financeiro) e Costa Rica (queda de IED e saída fabril da Intel em 2014);
+
+5. **Homogeneidade estrutural e suporte convexo:** Combinação balanceada entre economias emergentes comparáveis com parque fabril diversificado e potências industriais avançadas livres de crise soberana aguda.
+
+O **Core Donor Pool estritamente `PRINTO01` ($J = 6$)** é composto por:
+- **América Latina:** Chile e México;
 - **Âncoras da Indústria Avançada:** Alemanha, Áustria, Bélgica e Estados Unidos.
 
 ## Definição das Janelas de Preditores e Algoritmo de Otimização
@@ -912,7 +943,9 @@ Em vez de incluir todas as 147 observações mensais isoladas no vetor de predit
 #| message: false
 #| warning: false
 
-paises_core <- c("Brasil", "Chile", "Mexico", "Africa_do_Sul", "Alemanha", "Austria", "Belgica", "EUA")
+set.seed(23)
+
+paises_core <- c("Brasil", "Chile", "Mexico", "Alemanha", "Austria", "Belgica", "EUA")
 
 painel_core <- painel_preparado %>%
   filter(pais %in% paises_core)
@@ -930,7 +963,7 @@ modelo_sintetico <- painel_core %>%
     unit              = pais,
     time              = mes_id,
     i_unit            = "Brasil",
-    i_time            = t_tratamento,
+    i_time            = t_pre, # tidysynth inclui time <= i_time no pré-tratamento (Jan/2002–Mar/2014)
     generate_placebos = TRUE
   ) %>%
   generate_predictor(time_window = j_2002_2004,
@@ -968,7 +1001,7 @@ knitr::kable(
     grab_balance_table() %>%
     mutate(across(where(is.numeric), ~ round(.x, 2))),
   col.names = c("Janela / Preditor", "Brasil Real", "Brasil Sintético", "Média Simples (Doadores)"),
-  caption   = "Balanço dos Preditores no Período Pré-Intervenção (Jan/2002–Mar/2014) - Core Pool (J = 7)"
+  caption   = "Balanço dos Preditores no Período Pré-Intervenção (Jan/2002–Mar/2014) - Core Pool (J = 6)"
 )
 
 diagnostico_pre <- modelo_sintetico %>%
@@ -1044,7 +1077,7 @@ ggplot(df_synth) +
   scale_fill_manual(values = c("Hiato Causal (Perda Acumulada)" = "#b22222")) +
   scale_x_date(date_breaks = "2 years", date_labels = "%Y", expand = c(0.01, 0.01)) +
   labs(
-    title    = "Produção Industrial: Brasil Real vs. Brasil Sintético (Core Pool J = 7)",
+    title    = "Produção Industrial: Brasil Real vs. Brasil Sintético (Core Pool J = 6)",
     subtitle = "Linhas contínuas sólidas: Brasil Real (vermelho) vs. Sintético (azul). Área sombreada: perda acumulada pós-Abril/2014.",
     x = NULL, y = "Índice (Média Pré-Tratamento = 100)", color = NULL, fill = NULL
   ) +
@@ -1211,7 +1244,7 @@ modelo_placebo_tempo <- painel_core %>%
     unit              = pais,
     time              = mes_id,
     i_unit            = "Brasil",
-    i_time            = t_placebo_tempo,
+    i_time            = t_pre_placebo,
     generate_placebos = FALSE
   ) %>%
   generate_predictor(time_window = j_2002_2004,
@@ -1222,7 +1255,12 @@ modelo_placebo_tempo <- painel_core %>%
                      media_2008_2009 = mean(value_norm, na.rm = TRUE)) %>%
   generate_predictor(time_window = j_2010_2011_pl,
                      media_2010_2011 = mean(value_norm, na.rm = TRUE)) %>%
-  generate_weights(optimization_window = 1:t_pre_placebo) %>%
+  generate_weights(
+    optimization_window = 1:t_pre_placebo,
+    margin_ipop = 0.01,
+    sigf_ipop   = 5,
+    bound_ipop  = 6
+  ) %>%
   generate_control()
 
 df_pl_tempo <- modelo_placebo_tempo %>%
@@ -1276,7 +1314,7 @@ resultados_loo <- map_dfr(doadores_positivos, function(doador_removido) {
       unit              = pais,
       time              = mes_id,
       i_unit            = "Brasil",
-      i_time            = t_tratamento,
+      i_time            = t_pre,
       generate_placebos = FALSE
     ) %>%
     generate_predictor(time_window = j_2002_2004,
@@ -1291,7 +1329,12 @@ resultados_loo <- map_dfr(doadores_positivos, function(doador_removido) {
                        media_2012 = mean(value_norm, na.rm = TRUE)) %>%
     generate_predictor(time_window = j_2013_14T1,
                        media_2013_14T1 = mean(value_norm, na.rm = TRUE)) %>%
-    generate_weights(optimization_window = 1:t_pre) %>%
+    generate_weights(
+      optimization_window = 1:t_pre,
+      margin_ipop = 0.01,
+      sigf_ipop   = 5,
+      bound_ipop  = 6
+    ) %>%
     generate_control() %>%
     grab_synthetic_control() %>%
     mutate(doador_excluido = paste0("Sem ", doador_removido))
@@ -1323,7 +1366,7 @@ ggplot() +
   scale_x_date(date_breaks = "2 years", date_labels = "%Y", expand = c(0.01, 0.01)) +
   labs(
     title    = "Teste de Robustez Leave-One-Out (LOO)",
-    subtitle = "Linhas contínuas sólidas: reestimação iterativa excluindo individualmente Bélgica e México.",
+    subtitle = "Linhas contínuas sólidas: reestimação iterativa excluindo individualmente cada doador com peso superior a 1%.",
     x = NULL, y = "Índice (Média Pré = 100)", color = NULL
   ) +
   theme_minimal(base_size = 11) +
@@ -1348,9 +1391,9 @@ knitr::kable(resumo_loo, caption = "Estabilidade Causal sob Exclusão Individual
 
 ---
 
-# Robustez Adicional: *Donor Pool* Expandido ($J = 9$)
+# Robustez Adicional: *Donor Pool* Expandido `PRINTO01` ($J = 8$)
 
-Para verificar se a exposição ao ciclo manufatureiro e tecnológico da Ásia altera a magnitude do contrafactual, estimamos uma especificação alternativa adicionando **Coreia do Sul** (`KORPRINTO01GPSAM`) e **Japão** (`JPNPRINTO01GPSAM`):
+Para verificar se a inclusão de economias manufatureiras asiáticas que também utilizam a série homogênea `PRINTO01GPSAM` (**Coreia do Sul** e **Japão**, totalizando $J = 8$) altera o contrafactual ou a inferência por permutação, estimamos a especificação expandida:
 
 ```{r}
 #| cache: true
@@ -1359,18 +1402,121 @@ Para verificar se a exposição ao ciclo manufatureiro e tecnológico da Ásia a
 #| fig.width: 10
 #| fig.height: 5.5
 
+set.seed(23)
+
 paises_expandido <- c(paises_core, "Coreia_do_Sul", "Japao")
 
-painel_expandido <- painel_preparado %>%
-  filter(pais %in% paises_expandido)
-
-modelo_expandido <- painel_expandido %>%
+modelo_expandido <- painel_preparado %>%
+  filter(pais %in% paises_expandido) %>%
   synthetic_control(
     outcome           = value_norm,
     unit              = pais,
     time              = mes_id,
     i_unit            = "Brasil",
-    i_time            = t_tratamento,
+    i_time            = t_pre,
+    generate_placebos = TRUE
+  ) %>%
+  generate_predictor(time_window = j_2002_2004, media_2002_2004 = mean(value_norm, na.rm = TRUE)) %>%
+  generate_predictor(time_window = j_2005_2007, media_2005_2007 = mean(value_norm, na.rm = TRUE)) %>%
+  generate_predictor(time_window = j_2008_2009, media_2008_2009 = mean(value_norm, na.rm = TRUE)) %>%
+  generate_predictor(time_window = j_2010_2011, media_2010_2011 = mean(value_norm, na.rm = TRUE)) %>%
+  generate_predictor(time_window = j_2012,      media_2012 = mean(value_norm, na.rm = TRUE)) %>%
+  generate_predictor(time_window = j_2013_14T1, media_2013_14T1 = mean(value_norm, na.rm = TRUE)) %>%
+  generate_weights(
+    optimization_window = 1:t_pre,
+    margin_ipop = 0.01,
+    sigf_ipop   = 5,
+    bound_ipop  = 6
+  ) %>%
+  generate_control()
+
+df_exp <- modelo_expandido %>%
+  grab_synthetic_control() %>%
+  mutate(date = data_ini %m+% months(time_unit - 1))
+
+pesos_exp <- modelo_expandido %>%
+  grab_unit_weights() %>%
+  arrange(desc(weight)) %>%
+  mutate(weight = round(weight, 4)) %>%
+  rename(País = unit, Peso = weight)
+
+knitr::kable(pesos_exp, caption = "Pesos Ótimos (W*) no Pool Expandido PRINTO01 (J = 8)")
+
+sig_exp <- modelo_expandido %>%
+  grab_significance() %>%
+  mutate(across(where(is.numeric), ~ round(.x, 3)))
+
+knitr::kable(sig_exp, caption = "Teste Exato de Permutação de Fisher no Pool Expandido PRINTO01 (J = 8)")
+
+ggplot() +
+  geom_line(data = df_synth, aes(x = date, y = synth_y, color = "Sintético Core PRINTO01 (J = 6)"),      linewidth = 1.15) +
+  geom_line(data = df_exp,   aes(x = date, y = synth_y, color = "Sintético Expandido PRINTO01 (J = 8)"), linewidth = 1.15) +
+  geom_line(data = df_synth, aes(x = date, y = real_y,  color = "Brasil Real"),                          linewidth = 1.25) +
+  geom_vline(xintercept = data_intervencao, linetype = "dashed", color = "gray20", linewidth = 0.7) +
+  scale_color_manual(values = c(
+    "Brasil Real"                          = "#b22222",
+    "Sintético Core PRINTO01 (J = 6)"      = "#1f78b4",
+    "Sintético Expandido PRINTO01 (J = 8)" = "#2ca02c"
+  )) +
+  scale_x_date(date_breaks = "2 years", date_labels = "%Y", expand = c(0.01, 0.01)) +
+  labs(
+    title    = "Comparação de Robustez: Core Pool PRINTO01 (J = 6) vs. Pool Expandido (J = 8)",
+    subtitle = "Linhas contínuas: estabilidade do contrafactual ao incorporar Coreia do Sul e Japão.",
+    x = NULL, y = "Índice (Média Pré = 100)", color = NULL
+  ) +
+  theme_minimal(base_size = 11) +
+  theme(
+    legend.position = "top",
+    panel.grid.minor = element_blank(),
+    plot.title = element_text(face = "bold", size = 12.5),
+    plot.subtitle = element_text(size = 10, color = "gray30")
+  )
+
+comparacao_modelos <- tibble(
+  Especificacao = c("Core Pool PRINTO01 (J = 6)", "Pool Expandido PRINTO01 (J = 8)"),
+  RMSPE_Pre     = c(
+    round(sqrt(mean((df_synth$real_y[df_synth$time_unit <= t_pre] - df_synth$synth_y[df_synth$time_unit <= t_pre])^2)), 2),
+    round(sqrt(mean((df_exp$real_y[df_exp$time_unit <= t_pre]     - df_exp$synth_y[df_exp$time_unit <= t_pre])^2)), 2)
+  ),
+  Perda_Media_Pos = c(
+    round(mean(df_synth$real_y[df_synth$time_unit >= t_tratamento] - df_synth$synth_y[df_synth$time_unit >= t_tratamento]), 2),
+    round(mean(df_exp$real_y[df_exp$time_unit >= t_tratamento]     - df_exp$synth_y[df_exp$time_unit >= t_tratamento]), 2)
+  ),
+  Perda_Acumulada = c(
+    round(sum(df_synth$real_y[df_synth$time_unit >= t_tratamento] - df_synth$synth_y[df_synth$time_unit >= t_tratamento]), 2),
+    round(sum(df_exp$real_y[df_exp$time_unit >= t_tratamento]     - df_exp$synth_y[df_exp$time_unit >= t_tratamento]), 2)
+  )
+)
+
+knitr::kable(comparacao_modelos, caption = "Robustez do Impacto Causal sob Variação do Donor Pool (PRINTO01)")
+```
+
+---
+
+# Comparação Diagnóstica: Ajuste Ingênuo com Todos os Doadores Completos ($J = 38$)
+
+Para ilustrar empiricamente por que a literatura de Controle Sintético (Abadie, 2021, Seção 3.3 e Seção 5, pp. 401, 409) adverte contra a inclusão indiscriminada de todas as unidades disponíveis, estimamos também um **ajuste ingênuo** utilizando todas as séries completas do painel FRED/OCDE (`painel_preparado`, excluindo apenas a Islândia por lacuna temporal, restando $J = 38$ doadores).
+
+O objetivo deste exercício é puramente diagnóstico: observar (i) quais países com choques exógenos ou distorções estruturais acabam recebendo peso positivo $w_j^* > 0$, (ii) como o aumento de $J$ reduz artificialmente o $\text{RMSPE}_{\text{pré}}$ (*overfitting* de ruídos transitórios), e (iii) como essa contaminação afeta a trajetória contrafactual pós-2014.
+
+```{r}
+#| cache: true
+#| message: false
+#| warning: false
+#| fig.width: 10
+#| fig.height: 5.5
+
+set.seed(23)
+
+n_doadores_ingenuo <- n_distinct(painel_preparado$pais) - 1
+
+modelo_ingenuo <- painel_preparado %>%
+  synthetic_control(
+    outcome           = value_norm,
+    unit              = pais,
+    time              = mes_id,
+    i_unit            = "Brasil",
+    i_time            = t_pre,
     generate_placebos = FALSE
   ) %>%
   generate_predictor(time_window = j_2002_2004, media_2002_2004 = mean(value_norm, na.rm = TRUE)) %>%
@@ -1379,52 +1525,396 @@ modelo_expandido <- painel_expandido %>%
   generate_predictor(time_window = j_2010_2011, media_2010_2011 = mean(value_norm, na.rm = TRUE)) %>%
   generate_predictor(time_window = j_2012,      media_2012 = mean(value_norm, na.rm = TRUE)) %>%
   generate_predictor(time_window = j_2013_14T1, media_2013_14T1 = mean(value_norm, na.rm = TRUE)) %>%
-  generate_weights(optimization_window = 1:t_pre) %>%
+  generate_weights(
+    optimization_window = 1:t_pre,
+    margin_ipop = 0.01,
+    sigf_ipop   = 5,
+    bound_ipop  = 6
+  ) %>%
   generate_control()
 
-df_exp <- modelo_expandido %>%
+df_ingenuo <- modelo_ingenuo %>%
   grab_synthetic_control() %>%
   mutate(date = data_ini %m+% months(time_unit - 1))
 
+pesos_ingenuo <- modelo_ingenuo %>%
+  grab_unit_weights() %>%
+  arrange(desc(weight)) %>%
+  filter(weight >= 0.005) %>%
+  mutate(weight = round(weight, 4)) %>%
+  rename(País = unit, Peso = weight)
+
+knitr::kable(
+  pesos_ingenuo,
+  caption = paste0("Pesos Principais (W* >= 0,005) no Ajuste Ingênuo (J = ", n_doadores_ingenuo, ")")
+)
+
 ggplot() +
-  geom_line(data = df_synth, aes(x = date, y = synth_y, color = "Sintético Core (J = 7)"), linewidth = 1.15, linetype = "solid") +
-  geom_line(data = df_exp,   aes(x = date, y = synth_y, color = "Sintético Expandido (J = 9)"), linewidth = 1.15, linetype = "solid") +
-  geom_line(data = df_synth, aes(x = date, y = real_y,  color = "Brasil Real"), linewidth = 1.25, linetype = "solid") +
+  geom_line(data = df_synth,   aes(x = date, y = synth_y, color = "Sintético Core PRINTO01 (J = 6)"),      linewidth = 1.15) +
+  geom_line(data = df_exp,     aes(x = date, y = synth_y, color = "Sintético Expandido PRINTO01 (J = 8)"), linewidth = 1.15) +
+  geom_line(data = df_ingenuo, aes(x = date, y = synth_y, color = "Sintético Ingênuo (J = 38)"),           linewidth = 1.15) +
+  geom_line(data = df_synth,   aes(x = date, y = real_y,  color = "Brasil Real"),                          linewidth = 1.25) +
   geom_vline(xintercept = data_intervencao, linetype = "dashed", color = "gray20", linewidth = 0.7) +
   scale_color_manual(values = c(
-    "Brasil Real"                   = "#b22222",
-    "Sintético Core (J = 7)"        = "#1f78b4",
-    "Sintético Expandido (J = 9)"   = "#2ca02c"
+    "Brasil Real"                          = "#b22222",
+    "Sintético Core PRINTO01 (J = 6)"      = "#1f78b4",
+    "Sintético Expandido PRINTO01 (J = 8)" = "#2ca02c",
+    "Sintético Ingênuo (J = 38)"           = "#7570b3"
   )) +
   scale_x_date(date_breaks = "2 years", date_labels = "%Y", expand = c(0.01, 0.01)) +
   labs(
-    title    = "Comparação de Robustez: Core Pool (J = 7) vs. Pool Expandido (J = 9)",
-    subtitle = "Linhas contínuas e nítidas: a estabilidade perfeita comprova a robustez das estimativas causais.",
+    title    = "Diagnóstico de Especificação: Core (J = 6) vs. Expandido (J = 8) vs. Ingênuo (J = 38)",
+    subtitle = "Inclusão irrestrita de todas as séries completas do painel (exceto Islândia, incompleta).",
     x = NULL, y = "Índice (Média Pré = 100)", color = NULL
   ) +
   theme_minimal(base_size = 11) +
   theme(
-    legend.position = "top",
+    legend.position  = "top",
     panel.grid.minor = element_blank(),
-    plot.title = element_text(face = "bold", size = 13),
-    plot.subtitle = element_text(size = 10.5, color = "gray30")
-  )
+    plot.title       = element_text(face = "bold", size = 12.5),
+    plot.subtitle    = element_text(size = 10, color = "gray30")
+  ) +
+  guides(color = guide_legend(nrow = 2))
 
-comparacao_modelos <- tibble(
-  Especificacao = c("Core Pool (J = 7)", "Pool Expandido (J = 9)"),
-  RMSPE_Pre     = c(
-    round(sqrt(mean((df_synth$real_y[df_synth$time_unit <= t_pre] - df_synth$synth_y[df_synth$time_unit <= t_pre])^2)), 2),
-    round(sqrt(mean((df_exp$real_y[df_exp$time_unit <= t_pre] - df_exp$synth_y[df_exp$time_unit <= t_pre])^2)), 2)
+t_fim_rec <- id("2016-12-01")
+
+comparacao_geral <- tibble(
+  Especificacao = c(
+    "Core Pool PRINTO01 (J = 6)",
+    "Pool Expandido PRINTO01 (J = 8)",
+    paste0("Ajuste Ingênuo (J = ", n_doadores_ingenuo, ")")
+  ),
+  RMSPE_Pre = c(
+    round(sqrt(mean((df_synth$real_y[df_synth$time_unit <= t_pre]     - df_synth$synth_y[df_synth$time_unit <= t_pre])^2)), 2),
+    round(sqrt(mean((df_exp$real_y[df_exp$time_unit <= t_pre]         - df_exp$synth_y[df_exp$time_unit <= t_pre])^2)), 2),
+    round(sqrt(mean((df_ingenuo$real_y[df_ingenuo$time_unit <= t_pre] - df_ingenuo$synth_y[df_ingenuo$time_unit <= t_pre])^2)), 2)
+  ),
+  Perda_Media_2014_2016 = c(
+    round(mean(df_synth$real_y[df_synth$time_unit >= t_tratamento & df_synth$time_unit <= t_fim_rec]     - df_synth$synth_y[df_synth$time_unit >= t_tratamento & df_synth$time_unit <= t_fim_rec]), 2),
+    round(mean(df_exp$real_y[df_exp$time_unit >= t_tratamento & df_exp$time_unit <= t_fim_rec]         - df_exp$synth_y[df_exp$time_unit >= t_tratamento & df_exp$time_unit <= t_fim_rec]), 2),
+    round(mean(df_ingenuo$real_y[df_ingenuo$time_unit >= t_tratamento & df_ingenuo$time_unit <= t_fim_rec] - df_ingenuo$synth_y[df_ingenuo$time_unit >= t_tratamento & df_ingenuo$time_unit <= t_fim_rec]), 2)
+  ),
+  Perda_Media_2017_2019 = c(
+    round(mean(df_synth$real_y[df_synth$time_unit > t_fim_rec]     - df_synth$synth_y[df_synth$time_unit > t_fim_rec]), 2),
+    round(mean(df_exp$real_y[df_exp$time_unit > t_fim_rec]         - df_exp$synth_y[df_exp$time_unit > t_fim_rec]), 2),
+    round(mean(df_ingenuo$real_y[df_ingenuo$time_unit > t_fim_rec] - df_ingenuo$synth_y[df_ingenuo$time_unit > t_fim_rec]), 2)
   ),
   Perda_Media_Pos = c(
-    round(mean(df_synth$real_y[df_synth$time_unit >= t_tratamento] - df_synth$synth_y[df_synth$time_unit >= t_tratamento]), 2),
-    round(mean(df_exp$real_y[df_exp$time_unit >= t_tratamento] - df_exp$synth_y[df_exp$time_unit >= t_tratamento]), 2)
+    round(mean(df_synth$real_y[df_synth$time_unit >= t_tratamento]     - df_synth$synth_y[df_synth$time_unit >= t_tratamento]), 2),
+    round(mean(df_exp$real_y[df_exp$time_unit >= t_tratamento]         - df_exp$synth_y[df_exp$time_unit >= t_tratamento]), 2),
+    round(mean(df_ingenuo$real_y[df_ingenuo$time_unit >= t_tratamento] - df_ingenuo$synth_y[df_ingenuo$time_unit >= t_tratamento]), 2)
   ),
   Perda_Acumulada = c(
-    round(sum(df_synth$real_y[df_synth$time_unit >= t_tratamento] - df_synth$synth_y[df_synth$time_unit >= t_tratamento]), 2),
-    round(sum(df_exp$real_y[df_exp$time_unit >= t_tratamento] - df_exp$synth_y[df_exp$time_unit >= t_tratamento]), 2)
+    round(sum(df_synth$real_y[df_synth$time_unit >= t_tratamento]     - df_synth$synth_y[df_synth$time_unit >= t_tratamento]), 2),
+    round(sum(df_exp$real_y[df_exp$time_unit >= t_tratamento]         - df_exp$synth_y[df_exp$time_unit >= t_tratamento]), 2),
+    round(sum(df_ingenuo$real_y[df_ingenuo$time_unit >= t_tratamento] - df_ingenuo$synth_y[df_ingenuo$time_unit >= t_tratamento]), 2)
   )
 )
 
-knitr::kable(comparacao_modelos, caption = "Robustez do Impacto Causal sob Variação do Donor Pool")
+knitr::kable(
+  comparacao_geral,
+  col.names = c("Especificação", "RMSPE Pré", "Perda Média (2014–16)", "Perda Média (2017–19)", "Perda Média Pós-2014", "Perda Acumulada"),
+  caption   = "Comparação Consolidada: Core (J = 6), Expandido (J = 8) e Ingênuo (J = 38)"
+)
+```
+
+---
+
+# Apêndice A: Sensibilidade com África do Sul (`PRMNTO01`, $J = 7$)
+
+Conforme justificado na seção de depuração, a **África do Sul** (`ZAFPRMNTO01GPSAM`) foi excluída do *Core Donor Pool* principal por critério simétrico de homogeneidade de mensuração — sua série mensal na OCDE/FRED cobre apenas a indústria de transformação (ISIC Seção C), omitindo extrativa mineral (Seção B) e utilidades (Seção D). Este apêndice verifica se sua reintrodução ao *Core Pool* ($J = 7$) altera materialmente os resultados.
+
+```{r}
+#| cache: true
+#| message: false
+#| warning: false
+#| fig.width: 10
+#| fig.height: 5.5
+
+set.seed(23)
+
+paises_com_zaf <- c(paises_core, "Africa_do_Sul")
+
+modelo_com_zaf <- painel_preparado %>%
+  filter(pais %in% paises_com_zaf) %>%
+  synthetic_control(
+    outcome           = value_norm,
+    unit              = pais,
+    time              = mes_id,
+    i_unit            = "Brasil",
+    i_time            = t_pre,
+    generate_placebos = FALSE
+  ) %>%
+  generate_predictor(time_window = j_2002_2004, media_2002_2004 = mean(value_norm, na.rm = TRUE)) %>%
+  generate_predictor(time_window = j_2005_2007, media_2005_2007 = mean(value_norm, na.rm = TRUE)) %>%
+  generate_predictor(time_window = j_2008_2009, media_2008_2009 = mean(value_norm, na.rm = TRUE)) %>%
+  generate_predictor(time_window = j_2010_2011, media_2010_2011 = mean(value_norm, na.rm = TRUE)) %>%
+  generate_predictor(time_window = j_2012,      media_2012 = mean(value_norm, na.rm = TRUE)) %>%
+  generate_predictor(time_window = j_2013_14T1, media_2013_14T1 = mean(value_norm, na.rm = TRUE)) %>%
+  generate_weights(
+    optimization_window = 1:t_pre,
+    margin_ipop = 0.01,
+    sigf_ipop   = 5,
+    bound_ipop  = 6
+  ) %>%
+  generate_control()
+
+df_zaf <- modelo_com_zaf %>%
+  grab_synthetic_control() %>%
+  mutate(date = data_ini %m+% months(time_unit - 1))
+
+pesos_zaf <- modelo_com_zaf %>%
+  grab_unit_weights() %>%
+  arrange(desc(weight)) %>%
+  mutate(weight = round(weight, 4)) %>%
+  rename(País = unit, Peso = weight)
+
+knitr::kable(pesos_zaf, caption = "Pesos Ótimos (W*) na Sensibilidade Core + África do Sul (J = 7)")
+
+ggplot() +
+  geom_line(data = df_synth, aes(x = date, y = synth_y, color = "Sintético Core PRINTO01 (J = 6)"), linewidth = 1.15) +
+  geom_line(data = df_zaf,   aes(x = date, y = synth_y, color = "Core + África do Sul (J = 7)"),    linewidth = 1.15) +
+  geom_line(data = df_synth, aes(x = date, y = real_y,  color = "Brasil Real"),                     linewidth = 1.25) +
+  geom_vline(xintercept = data_intervencao, linetype = "dashed", color = "gray20", linewidth = 0.7) +
+  scale_color_manual(values = c(
+    "Brasil Real"                     = "#b22222",
+    "Sintético Core PRINTO01 (J = 6)" = "#1f78b4",
+    "Core + África do Sul (J = 7)"    = "#ff7f00"
+  )) +
+  scale_x_date(date_breaks = "2 years", date_labels = "%Y", expand = c(0.01, 0.01)) +
+  labs(
+    title    = "Sensibilidade: Core Pool PRINTO01 (J = 6) vs. Core + África do Sul (J = 7)",
+    subtitle = "A inclusão da África do Sul (peso = 0,0007) mantém praticamente inalterado o contrafactual.",
+    x = NULL, y = "Índice (Média Pré = 100)", color = NULL
+  ) +
+  theme_minimal(base_size = 11) +
+  theme(
+    legend.position  = "top",
+    panel.grid.minor = element_blank(),
+    plot.title       = element_text(face = "bold", size = 12.5),
+    plot.subtitle    = element_text(size = 10, color = "gray30")
+  )
+
+comparacao_zaf <- tibble(
+  Especificacao = c("Core Pool PRINTO01 (J = 6)", "Core + África do Sul (J = 7)"),
+  RMSPE_Pre     = c(
+    round(sqrt(mean((df_synth$real_y[df_synth$time_unit <= t_pre] - df_synth$synth_y[df_synth$time_unit <= t_pre])^2)), 2),
+    round(sqrt(mean((df_zaf$real_y[df_zaf$time_unit <= t_pre]     - df_zaf$synth_y[df_zaf$time_unit <= t_pre])^2)), 2)
+  ),
+  Perda_Media_2014_2016 = c(
+    round(mean(df_synth$real_y[df_synth$time_unit >= t_tratamento & df_synth$time_unit <= t_fim_rec] - df_synth$synth_y[df_synth$time_unit >= t_tratamento & df_synth$time_unit <= t_fim_rec]), 2),
+    round(mean(df_zaf$real_y[df_zaf$time_unit >= t_tratamento & df_zaf$time_unit <= t_fim_rec]     - df_zaf$synth_y[df_zaf$time_unit >= t_tratamento & df_zaf$time_unit <= t_fim_rec]), 2)
+  ),
+  Perda_Media_2017_2019 = c(
+    round(mean(df_synth$real_y[df_synth$time_unit > t_fim_rec] - df_synth$synth_y[df_synth$time_unit > t_fim_rec]), 2),
+    round(mean(df_zaf$real_y[df_zaf$time_unit > t_fim_rec]     - df_zaf$synth_y[df_zaf$time_unit > t_fim_rec]), 2)
+  ),
+  Perda_Media_Pos = c(
+    round(mean(df_synth$real_y[df_synth$time_unit >= t_tratamento] - df_synth$synth_y[df_synth$time_unit >= t_tratamento]), 2),
+    round(mean(df_zaf$real_y[df_zaf$time_unit >= t_tratamento]     - df_zaf$synth_y[df_zaf$time_unit >= t_tratamento]), 2)
+  ),
+  Perda_Acumulada = c(
+    round(sum(df_synth$real_y[df_synth$time_unit >= t_tratamento] - df_synth$synth_y[df_synth$time_unit >= t_tratamento]), 2),
+    round(sum(df_zaf$real_y[df_zaf$time_unit >= t_tratamento]     - df_zaf$synth_y[df_zaf$time_unit >= t_tratamento]), 2)
+  )
+)
+
+knitr::kable(
+  comparacao_zaf,
+  col.names = c("Especificação", "RMSPE Pré", "Perda Média (2014–16)", "Perda Média (2017–19)", "Perda Média Pós-2014", "Perda Acumulada"),
+  caption   = "Sensibilidade do Contrafactual à Reintrodução da África do Sul (J = 7)"
+)
+```
+
+---
+
+# Apêndice B: Sensibilidade à Especificação de Preditores e Matriz $\mathbf{V}$
+
+Na estimação canônica por otimização aninhada (Abadie, 2021, Seção 3.2, pp. 396–397), os pesos dos doadores $\mathbf{W}^*(\mathbf{V})$ são obtidos no simplex unitário minimizando $\|\mathbf{X}_1 - \mathbf{X}_0\mathbf{W}\|_{\mathbf{V}}$, enquanto a matriz diagonal $\mathbf{V}^*$ de importância dos preditores é escolhida no nível externo para minimizar o $\text{MSPE}_{\text{pré}}$ ao longo de todos os $T_0 = 147$ meses (`optimization_window = 1:t_pre`).
+
+Como alertam Ferman, Pinto & Possebom (2016, pp. 8–13, 16) e Abadie (2021, nota 7, p. 397), duas questões merecem verificação empírica:
+
+1. **Sensibilidade à partição temporal dos preditores:** testar se o contrafactual muda ao substituir as **6 janelas macroeconômicas** por **12 médias anuais** (`2002` a `2012` + `2013–Mar/2014`);
+2. **Estabilidade numérica da otimização aninhada ($\mathbf{V}^*$ vs. $\mathbf{V} = \mathbf{I}_{147}$ fixo):** como não há covariáveis externas $\mathbf{Z}$ além da própria série pré-tratamento, fixar $\mathbf{V} = \mathbf{I}_{147}$ sobre todos os 147 meses reduz o estimador a uma programação quadrática estritamente convexa de solução única no simplex $\Delta^{J-1}$, imune a mínimos locais do otimizador externo (`optimx`) e a qualquer arbitrariedade na escolha das janelas.
+
+```{r}
+#| cache: true
+#| message: false
+#| warning: false
+#| fig.width: 10
+#| fig.height: 5.5
+
+set.seed(23)
+
+# Estimação exata com V = I_147 fixo (QP convexa no simplex via kernlab::ipop)
+resolver_vi147 <- function(df_sub, treated = "Brasil") {
+  wide <- df_sub %>%
+    select(mes_id, pais, value_norm) %>%
+    pivot_wider(names_from = pais, values_from = value_norm) %>%
+    arrange(mes_id)
+  donors <- setdiff(colnames(wide), c("mes_id", treated))
+  Y1_pre <- wide[[treated]][wide$mes_id <= t_pre] / 100
+  Y0_pre <- as.matrix(wide[wide$mes_id <= t_pre, donors]) / 100
+  J <- ncol(Y0_pre)
+
+  H     <- 2 * crossprod(Y0_pre) / nrow(Y0_pre)
+  c_vec <- as.numeric(-2 * crossprod(Y0_pre, Y1_pre) / nrow(Y0_pre))
+  res   <- kernlab::ipop(
+    c = c_vec, H = H, A = matrix(1, nrow = 1, ncol = J), b = 1,
+    l = rep(0, J), u = rep(1, J), r = 0,
+    sigf = 6, margin = 1e-3, bound = 10
+  )
+  w <- as.numeric(kernlab::primal(res))
+  names(w) <- donors
+
+  Y0_all  <- as.matrix(wide[, donors])
+  synth_y <- as.numeric(Y0_all %*% w)
+  real_y  <- wide[[treated]]
+
+  list(
+    weights = tibble(unit = donors, weight = w) %>% arrange(desc(weight)),
+    df      = tibble(
+      time_unit = wide$mes_id,
+      date      = data_ini %m+% months(wide$mes_id - 1),
+      real_y    = real_y,
+      synth_y   = synth_y
+    )
+  )
+}
+
+placebos_vi147 <- function(df_sub) {
+  units <- unique(df_sub$pais)
+  map_dfr(units, function(u) {
+    fit <- resolver_vi147(df_sub, treated = u)
+    d   <- fit$df
+    pre_mspe  <- mean((d$real_y[d$time_unit <= t_pre] - d$synth_y[d$time_unit <= t_pre])^2)
+    post_mspe <- mean((d$real_y[d$time_unit >= t_tratamento] - d$synth_y[d$time_unit >= t_tratamento])^2)
+    tibble(
+      Pais       = u,
+      Pre_MSPE   = round(pre_mspe, 2),
+      Post_MSPE  = round(post_mspe, 2),
+      MSPE_Ratio = round(post_mspe / pre_mspe, 2)
+    )
+  }) %>%
+    arrange(desc(MSPE_Ratio)) %>%
+    mutate(Rank = row_number(), p_Fisher = round(Rank / n(), 3))
+}
+
+estimar_12_anuais <- function(df_sub) {
+  set.seed(23)
+  m <- df_sub %>%
+    synthetic_control(
+      outcome           = value_norm,
+      unit              = pais,
+      time              = mes_id,
+      i_unit            = "Brasil",
+      i_time            = t_pre,
+      generate_placebos = FALSE
+    ) %>%
+    generate_predictor(time_window = id("2002-01-01"):id("2002-12-01"), m02 = mean(value_norm, na.rm = TRUE)) %>%
+    generate_predictor(time_window = id("2003-01-01"):id("2003-12-01"), m03 = mean(value_norm, na.rm = TRUE)) %>%
+    generate_predictor(time_window = id("2004-01-01"):id("2004-12-01"), m04 = mean(value_norm, na.rm = TRUE)) %>%
+    generate_predictor(time_window = id("2005-01-01"):id("2005-12-01"), m05 = mean(value_norm, na.rm = TRUE)) %>%
+    generate_predictor(time_window = id("2006-01-01"):id("2006-12-01"), m06 = mean(value_norm, na.rm = TRUE)) %>%
+    generate_predictor(time_window = id("2007-01-01"):id("2007-12-01"), m07 = mean(value_norm, na.rm = TRUE)) %>%
+    generate_predictor(time_window = id("2008-01-01"):id("2008-12-01"), m08 = mean(value_norm, na.rm = TRUE)) %>%
+    generate_predictor(time_window = id("2009-01-01"):id("2009-12-01"), m09 = mean(value_norm, na.rm = TRUE)) %>%
+    generate_predictor(time_window = id("2010-01-01"):id("2010-12-01"), m10 = mean(value_norm, na.rm = TRUE)) %>%
+    generate_predictor(time_window = id("2011-01-01"):id("2011-12-01"), m11 = mean(value_norm, na.rm = TRUE)) %>%
+    generate_predictor(time_window = id("2012-01-01"):id("2012-12-01"), m12 = mean(value_norm, na.rm = TRUE)) %>%
+    generate_predictor(time_window = id("2013-01-01"):t_pre,            m13_14 = mean(value_norm, na.rm = TRUE)) %>%
+    generate_weights(
+      optimization_window = 1:t_pre,
+      margin_ipop = 0.01,
+      sigf_ipop   = 5,
+      bound_ipop  = 6
+    ) %>%
+    generate_control()
+
+  list(
+    weights = grab_unit_weights(m) %>% arrange(desc(weight)),
+    df      = grab_synthetic_control(m) %>% mutate(date = data_ini %m+% months(time_unit - 1))
+  )
+}
+
+painel_exp8 <- painel_preparado %>% filter(pais %in% paises_expandido)
+
+fit_anual_j6 <- estimar_12_anuais(painel_core)
+fit_vi147_j6 <- resolver_vi147(painel_core)
+
+fit_anual_j8 <- estimar_12_anuais(painel_exp8)
+fit_vi147_j8 <- resolver_vi147(painel_exp8)
+
+resumir_linha <- function(pool, espec, df_obj, w_tbl) {
+  pesos_txt <- w_tbl %>%
+    filter(weight >= 0.005) %>%
+    mutate(s = paste0(unit, " (", round(100 * weight, 1), "%)")) %>%
+    pull(s) %>%
+    paste(collapse = ", ")
+
+  tibble(
+    Pool        = pool,
+    Preditores  = espec,
+    RMSPE_Pre   = round(sqrt(mean((df_obj$real_y[df_obj$time_unit <= t_pre] - df_obj$synth_y[df_obj$time_unit <= t_pre])^2)), 2),
+    Perda_14_16 = round(mean(df_obj$real_y[df_obj$time_unit >= t_tratamento & df_obj$time_unit <= t_fim_rec] - df_obj$synth_y[df_obj$time_unit >= t_tratamento & df_obj$time_unit <= t_fim_rec]), 2),
+    Perda_17_19 = round(mean(df_obj$real_y[df_obj$time_unit > t_fim_rec] - df_obj$synth_y[df_obj$time_unit > t_fim_rec]), 2),
+    Perda_Pos   = round(mean(df_obj$real_y[df_obj$time_unit >= t_tratamento] - df_obj$synth_y[df_obj$time_unit >= t_tratamento]), 2),
+    Acumulada   = round(sum(df_obj$real_y[df_obj$time_unit >= t_tratamento] - df_obj$synth_y[df_obj$time_unit >= t_tratamento]), 1),
+    Pesos_W     = pesos_txt
+  )
+}
+
+tabela_sens_v <- bind_rows(
+  resumir_linha("Core (J = 6)",      "6 janelas macro (V* otimizada)",  df_synth,        modelo_sintetico %>% grab_unit_weights() %>% arrange(desc(weight))),
+  resumir_linha("Core (J = 6)",      "12 médias anuais (V* otimizada)", fit_anual_j6$df, fit_anual_j6$weights),
+  resumir_linha("Core (J = 6)",      "147 meses (V = I_147 fixo)",      fit_vi147_j6$df, fit_vi147_j6$weights),
+  resumir_linha("Expandido (J = 8)", "6 janelas macro (V* otimizada)",  df_exp,          modelo_expandido %>% grab_unit_weights() %>% arrange(desc(weight))),
+  resumir_linha("Expandido (J = 8)", "12 médias anuais (V* otimizada)", fit_anual_j8$df, fit_anual_j8$weights),
+  resumir_linha("Expandido (J = 8)", "147 meses (V = I_147 fixo)",      fit_vi147_j8$df, fit_vi147_j8$weights)
+)
+
+knitr::kable(
+  tabela_sens_v,
+  col.names = c("Pool", "Especificação de Preditores", "RMSPE Pré", "2014–16", "2017–19", "Média Pós", "Acumulada", "Pesos Principais (W*)"),
+  caption   = "Sensibilidade à Especificação de Preditores e Matriz V (Core J = 6 e Expandido J = 8)"
+)
+
+ggplot() +
+  geom_line(data = df_synth,        aes(x = date, y = synth_y, color = "6 Janelas Macro (V* otimizada)"),  linewidth = 1.1) +
+  geom_line(data = fit_anual_j6$df, aes(x = date, y = synth_y, color = "12 Médias Anuais (V* otimizada)"), linewidth = 1.1) +
+  geom_line(data = fit_vi147_j6$df, aes(x = date, y = synth_y, color = "147 Meses (V = I_147 fixo)"),      linewidth = 1.05) +
+  geom_line(data = df_synth,        aes(x = date, y = real_y,  color = "Brasil Real"),                     linewidth = 1.25) +
+  geom_vline(xintercept = data_intervencao, linetype = "dashed", color = "gray20", linewidth = 0.7) +
+  scale_color_manual(values = c(
+    "Brasil Real"                      = "#b22222",
+    "6 Janelas Macro (V* otimizada)"   = "#1f78b4",
+    "12 Médias Anuais (V* otimizada)"  = "#ff7f00",
+    "147 Meses (V = I_147 fixo)"       = "#2ca02c"
+  )) +
+  scale_x_date(date_breaks = "2 years", date_labels = "%Y", expand = c(0.01, 0.01)) +
+  labs(
+    title    = "Sensibilidade de Preditores no Core Pool PRINTO01 (J = 6)",
+    subtitle = "Sobreposição entre 6 janelas macroeconômicas, 12 médias anuais e minimização direta com V = I_147.",
+    x = NULL, y = "Índice (Média Pré = 100)", color = NULL
+  ) +
+  theme_minimal(base_size = 11) +
+  theme(
+    legend.position  = "top",
+    panel.grid.minor = element_blank(),
+    plot.title       = element_text(face = "bold", size = 12.5),
+    plot.subtitle    = element_text(size = 10, color = "gray30")
+  ) +
+  guides(color = guide_legend(nrow = 2))
+
+knitr::kable(
+  placebos_vi147(painel_core),
+  col.names = c("País", "MSPE Pré", "MSPE Pós", "Razão MSPE", "Rank", "p-valor Fisher"),
+  caption   = "Teste de Permutação de Fisher sob V = I_147 Fixo — Core Pool PRINTO01 (J = 6)"
+)
+
+knitr::kable(
+  placebos_vi147(painel_exp8),
+  col.names = c("País", "MSPE Pré", "MSPE Pós", "Razão MSPE", "Rank", "p-valor Fisher"),
+  caption   = "Teste de Permutação de Fisher sob V = I_147 Fixo — Pool Expandido PRINTO01 (J = 8)"
+)
 ```

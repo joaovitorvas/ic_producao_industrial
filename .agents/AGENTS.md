@@ -108,5 +108,24 @@ Contexto, Choques & Hipóteses     Modelagem, Quebras & Causalidade
                             │
                             ▼
               [Relatórios Quarto e Resultados]
+                            │
+                            ▼
+   [Agente Coordenador] ──> Notion (Página IC + Planner) & Google Agenda
 ```
+
+---
+
+## 6. Integração com Notion, Planner de Estudos & Google Agenda
+
+Para permitir rastreamento centralizado das demandas da Iniciação Científica junto às disciplinas do bacharelado:
+
+- **Página da IC no Notion:** `416a85f9-9c32-816f-8493-ed5bf35f69f0` (`🏭 Iniciação Científica | Produção Industrial`)
+- **Banco de Dados Unificado (`📅 Agenda & Planner de Estudos`):** `82e0de29-0003-4a70-b1a1-b9210faf281e` (`collection://02d72f2e-f58a-4cec-8947-b9713f375911`)
+  - **`Disciplina`:** `IC: Produção Industrial`
+  - **`Tipo` (específicos da IC):** `Pesquisa / Análise IC`, `Leitura / Fichamento`, `Relatório / Reunião`
+  - **Visões ClickUp/Calendário:** Coluna dedicada `IC: Produção Industrial` em **`🗂️ Cards por Matéria`**, fluxo de status em **`📌 Quadro Kanban (ClickUp)`** e datas integradas em **`🗓️ Calendário Mensal`**.
+
+### Regra Obrigatória de Execução (Subagentes vs. Agente Coordenador)
+- **Subagentes isolados de pesquisa** (`economista-industrial`, `econometrista`, `revisor-codigo-econometria`, `conversor-papers`) **operam exclusivamente nos arquivos locais** (`.qmd`, `.md`, `.R`) porque subagentes isolados **não têm acesso MCP ao Notion**.
+- **O agente coordenador principal** é responsável por espelhar conclusões, novas frentes, entregas e reuniões diretamente via MCP do Notion (`notion_notion`) na página `416a85f9-9c32-816f-8493-ed5bf35f69f0` e no Planner `collection://02d72f2e-f58a-4cec-8947-b9713f375911` (além de sincronizar horários com o Google Agenda via `gcalendar` quando aplicável).
 
