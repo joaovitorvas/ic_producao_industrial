@@ -428,7 +428,7 @@ ggplot(df_bra_fred, aes(x = date, y = value_norm)) +
   guides(color = guide_legend(nrow = 2))
 ```
 
-A figura acima apresenta a trajetória da produção industrial brasileira entre janeiro de 2002 e `r ultimo_mes_extenso`, construída a partir da série mensal dessazonalizada da OCDE/FRED (*Main Economic Indicators*, código `BRAPRINTO01GPSAM`) e encadeada em número-índice com média do período pré-intervenção (jan./2002–mar./2014) igual a 100.
+A figura acima apresenta a trajetória mensal da produção industrial brasileira entre janeiro de 2002 e `r ultimo_mes_extenso`, obtida da base *Main Economic Indicators* da OCDE via FRED (série dessazonalizada `BRAPRINTO01GPSAM`). A partir das variações mensais originais, construiu-se um número-índice normalizado para que a média entre janeiro de 2002 e março de 2014 seja igual a 100.
 
 ## Principais choques
 
@@ -442,7 +442,7 @@ A figura acima apresenta a trajetória da produção industrial brasileira entre
 |  |  |  |  |
 | Março de 2020 | OMS declara pandemia de COVID-19, gerando choque sistêmico nas cadeias de suprimentos e na produção. | G1 (2020); BBC (2020) | Linha tracejada verde |
 
-Note-se a distinção entre o marco exploratório de **novembro de 2014** e a data de intervenção adotada na análise causal (**abril de 2014**).
+Note-se que apesar de formalmente a recessão ter se iniciado em **novembro de 2014**, adotaremos no modelo de controle sintético a data de intervenção em (**abril de 2014**).
 
 Segundo a datação oficial do Comitê de Datação de Ciclos Econômicos (CODACE/FGV, 2015, 2020), a economia brasileira atingiu o pico cíclico em março de 2014 (1º trimestre de 2014), iniciando formalmente a recessão em abril de 2014; novembro de 2014 corresponde ao ponto em que a retração industrial se aprofunda e se torna visualmente mais aguda na série mensal.
 
@@ -491,9 +491,11 @@ Dois cuidados metodológicos delimitam com precisão o escopo causal deste estud
 
 1.  **Janela causal principal versus análise de persistência e pandemia:** Seguindo a datação mensal oficial do CODACE/FGV (2020), o pico pré-recessivo ocorreu em março de 2014 e a recessão estendeu-se por **33 meses**, entre **abril de 2014 e dezembro de 2016**. Definimos **abr./2014–dez./2016** como o **horizonte causal principal** da avaliação.
 
-    O triênio subsequente (**jan./2017–dez./2019**, 36 meses) é reportado separadamente como **análise descritiva de persistência (histerese)**, pois a economia brasileira sofreu novos choques domésticos idiossincráticos não atribuíveis à recessão de 2014–2016 — com destaque para a **Greve dos Caminhoneiros (maio de 2018)** e o **rompimento da barragem de Brumadinho (janeiro de 2019)**, que paralisou operações de minério de ferro e afetou diretamente a indústria extrativa mineral (Seção B, incluída no indicador `PRINTO01`). A partir de 2020, o choque global simultâneo da COVID-19 e os gargalos subsequentes inviabilizam qualquer grupo de controle não tratado (Abadie, 2021, pp. 409, 413), encerrando o painel em dezembro de 2019.
+    O triênio subsequente (**jan./2017–dez./2019**, 36 meses) é reportado separadamente como **análise descritiva de persistência (histerese)**, pois a economia brasileira sofreu novos choques domésticos idiossincráticos não atribuíveis à recessão de 2014–2016, com destaque para a **Greve dos Caminhoneiros (maio de 2018)** e o **rompimento da barragem de Brumadinho (janeiro de 2019)**, que paralisou operações de minério de ferro e afetou diretamente a indústria extrativa mineral (Seção B, incluída no indicador `PRINTO01`).
 
-2.  **Interpretação do estimando:** O hiato estimado $\hat{\tau}_{1t} = Y_{1t} - \hat{Y}^N_{1t}$ mede o **diferencial líquido de tudo o que ocorreu na indústria brasileira após abril de 2014 e não ocorreu nas economias do grupo de doadores**, combinando choques fiscais, monetários, políticos e setoriais domésticos (e, quando não totalmente espelhados pelos doadores, eventuais exposições diferenciais a preços de commodities).
+    A partir de 2020, o choque global simultâneo da COVID-19 e os gargalos subsequentes inviabilizam qualquer grupo de controle não tratado (Abadie, 2021, pp. 409, 413), encerrando o painel em dezembro de 2019.
+
+2.  **Interpretação do estimando:** O hiato estimado $\hat{\tau}_{1t} = Y_{1t} - \hat{Y}^N_{1t}$ mede o **diferencial líquido de tudo o que ocorreu na indústria brasileira após abril de 2014 e não ocorreu nas economias do grupo de doadores**, combinando choques fiscais, monetários, políticos e setoriais domésticos.
 
 ```{r}
 data_ini         <- as.Date("2002-01-01")
@@ -510,6 +512,8 @@ t_pre        <- t_tratamento - 1     # Mar/2014 = 147 (último mês pré-interve
 t_rec_end    <- id("2016-12-01")     # Dez/2016 = 180 (fim da recessão CODACE)
 t_end        <- id("2019-12-01")     # Dez/2019 = 216
 ```
+
+{{< pagebreak >}}
 
 ## Dados e Cobertura do Painel
 
@@ -641,7 +645,13 @@ knitr::kable(
 
 ## Painel Descritivo Estritamente Pré-Tratamento (Jan./2002–Mar./2014)
 
-Para evitar qualquer contaminação da etapa descritiva por desfechos pós-intervenção, a tabela a seguir reporta exclusivamente estatísticas calculadas sobre o **período pré-tratamento** (jan./2002–mar./2014, 147 meses) para o Brasil e os **38 candidatos balanceados**. Além da correlação e do desvio-padrão do índice em nível, incluímos a correlação das **taxas mensais de crescimento** ($r_{\Delta}$), a correlação das **séries destendenciadas linearmente** ($r_{\text{detrend}}$) e o desvio-padrão das variações mensais ($\sigma_{\Delta}$), pois correlações em nível de séries não estacionárias refletem em grande medida tendências seculares comuns — como ilustra a Eslováquia ($r_{\text{nível}} = 0{,}890$ e $\sigma_{\text{nível}} = 32{,}97$, porém $r_{\Delta} = 0{,}099$) frente ao Canadá ($r_{\text{nível}} = -0{,}189$, porém $r_{\Delta} = 0{,}245$).
+Para evitar contaminação por resultados pós-2014, a Tabela 2 reporta apenas estatísticas do **período pré-tratamento** (jan./2002–mar./2014, 147 meses) para o Brasil e os **38 candidatos balanceados**, com três correlações de Pearson em relação ao Brasil:
+
+- $r_{\text{nível}}$: índices em nível (tendência + ciclo);
+- $r_{\text{detrend}}$: séries sem tendência linear (ciclo de médio prazo);
+- $r_{\Delta}$: variações mensais (choques de curto prazo), junto às volatilidades $\sigma_{\Delta}$ e $\sigma_{\text{nível}}$.
+
+Separar essas escalas evita leituras distorcidas por tendências seculares comuns.
 
 ```{r}
 #| results: asis
@@ -890,7 +900,7 @@ knitr::kable(
 
 O contrafactual sintético no Painel Principal alcança $\text{RMSPE}_{\text{pré}} =$ **`r fmt_br(rmspe_pre_C, 2)`** nos 147 meses pré-intervenção ($\text{RMSPE}_{\text{24m}} =$ **`r fmt_br(rmspe_24m_C, 2)`** nos dois anos anteriores ao choque), com vieses moderados nos subperíodos (`r fmt_br(vies_02_07_C, 2)` em 2002–2007, +`r fmt_br(vies_08_11_C, 2)` em 2008–2011 e `r fmt_br(vies_24m_C, 2)` nos últimos 24 meses).
 
-Apesar de dispor de 31 candidatos, a projeção no simplex permanece esparsa: seis economias concentram quase todo o peso — **Holanda (`r fmt_br(100*mod_C$w["Holanda"], 1)`%)**, **Coreia do Sul (`r fmt_br(100*mod_C$w["Coreia_do_Sul"], 1)`%)**, **Índia (`r fmt_br(100*mod_C$w["India"], 1)`%)**, **Grécia (`r fmt_br(100*mod_C$w["Grecia"], 1)`%)**, **Japão (`r fmt_br(100*mod_C$w["Japao"], 1)`%)** e **Portugal (`r fmt_br(100*mod_C$w["Portugal"], 1)`%)**.
+Apesar de dispor de 31 candidatos, na projeção seis economias concentram quase todo o peso, **Holanda (`r fmt_br(100*mod_C$w["Holanda"], 1)`%)**, **Coreia do Sul (`r fmt_br(100*mod_C$w["Coreia_do_Sul"], 1)`%)**, **Índia (`r fmt_br(100*mod_C$w["India"], 1)`%)**, **Grécia (`r fmt_br(100*mod_C$w["Grecia"], 1)`%)**, **Japão (`r fmt_br(100*mod_C$w["Japao"], 1)`%)** e **Portugal (`r fmt_br(100*mod_C$w["Portugal"], 1)`%)**.
 
 **Transparência sobre composição de pesos e potencial viés de interpolação:** Do ponto de vista estrutural, essa combinação equilibra economias asiáticas com forte dinamismo industrial pré-2014 (Índia e Coreia do Sul, que terminam mar./2014 em torno de 130–131 pontos) e economias europeias estagnadas ou em consolidação pós-crise soberana (Holanda, Grécia e Portugal).
 
@@ -1057,11 +1067,11 @@ cat(tex_imp, "\n")
 
 A coluna **Hiato Rel. (%)** reporta o descolamento percentual relativo médio em relação ao contrafactual sintético no respectivo horizonte, definido por $\frac{1}{T_1}\sum_{t} \left(\hat{\tau}_{1t}/\hat{Y}^N_{1t}\right) \times 100\%$ (e não uma taxa mensal de variação). Da mesma forma, os equivalentes em "meses de produção perdidos" referem-se sempre ao patamar médio pré-tratamento ($\text{jan./2002–mar./2014} = 100$).
 
-Durante os **33 meses da Grande Recessão Brasileira (abr./2014–dez./2016)** — nosso resultado causal principal —, a indústria brasileira operou, em média, **`r fmt_br(abs(imp_14_16$Perda_Media_Pontos), 2)` pontos de índice abaixo do contrafactual sintético**, correspondendo a um **hiato relativo médio de `r fmt_br(imp_14_16$Perda_Media_Percentual, 2)`%** frente ao Brasil Sintético, com vale de **`r fmt_br(imp_14_16$Perda_Maxima_Vale, 2)` pontos** e déficit acumulado de **`r fmt_br(imp_14_16$Perda_Acumulada_Pontos, 2)` pontos-mês** (equivalente a aproximadamente `r fmt_br(abs(imp_14_16$Perda_Acumulada_Pontos)/100, 1)` meses de produção média pré-tratamento perdidos).
+Durante os **33 meses da Grande Recessão Brasileira (abr./2014–dez./2016)**, nosso resultado causal principal, a indústria brasileira operou, em média, **`r fmt_br(abs(imp_14_16$Perda_Media_Pontos), 2)` pontos de índice abaixo do contrafactual sintético**, correspondendo a um **hiato relativo médio de `r fmt_br(imp_14_16$Perda_Media_Percentual, 2)`%** frente ao Brasil Sintético, com vale de **`r fmt_br(imp_14_16$Perda_Maxima_Vale, 2)` pontos** e déficit acumulado de **`r fmt_br(imp_14_16$Perda_Acumulada_Pontos, 2)` pontos-mês** (equivalente a aproximadamente `r fmt_br(abs(imp_14_16$Perda_Acumulada_Pontos)/100, 1)` meses de produção média pré-tratamento perdidos).
 
 No triênio pós-recessão (**jan./2017–dez./2019**, 36 meses), tratado aqui como evidência descritiva de persistência e ausência de convergência, o hiato ampliou-se para **`r fmt_br(imp_17_19$Perda_Media_Pontos, 2)` pontos** (`r fmt_br(imp_17_19$Perda_Media_Percentual, 2)`% frente ao contrafactual), elevando o déficit acumulado nos 69 meses para **`r fmt_br(imp_tot$Perda_Acumulada_Pontos, 2)` pontos-mês** (cerca de `r fmt_br(abs(imp_tot$Perda_Acumulada_Pontos)/100, 1)` meses de produção no patamar médio 2002–mar./2014).
 
-Esse descolamento contínuo combina estagnação industrial doméstica, expansão das economias de controle e novos choques idiossincráticos no Brasil (greve dos caminhoneiros em mai./2018 e Brumadinho em jan./2019), exigindo a cautela causal já destacada.
+Esse descolamento contínuo combina estagnação industrial doméstica, expansão das economias de controle e novos choques idiossincráticos no Brasil (greve dos caminhoneiros em mai./2018 e Brumadinho em jan./2019), exigindo cautela causal.
 
 {{< pagebreak >}}
 
@@ -1648,7 +1658,16 @@ A análise *leave-one-out* confirma que a perda média na Grande Recessão (2014
 
 ## 1. Sensibilidade à Definição do *Donor Pool* ($\mathbf{V} = \mathbf{I}_{147}$)
 
-Para verificar que nossos resultados não dependem da fronteira escolhida para o *donor pool*, comparamos oito definições: (i) **Painel `PRINTO01` Completo** ($J = 35$, todas as séries `PRINTO01` balanceadas); (ii) **Painel Amplo (sem Irlanda)** ($J = 34$, excluindo apenas a Irlanda); (iii) **Painel Principal** ($J = 31$); (iv) **Painel sem Exportadores de Petróleo** ($J = 28$, removendo também Canadá, Colômbia e Noruega); (v) **Painel sem Periferia do Euro (GIPS)** ($J = 27$, removendo conjuntamente Grécia, Espanha, Portugal e Itália pela crise soberana de 2010–2013); (vi) **Painel sem GIPS e Holanda** ($J = 26$, removendo também os cortes de Groningen anunciados em jan./2014); (vii) **Painel Restrito** ($J = 6$: Alemanha, Áustria, Bélgica, Chile, EUA e México); e (viii) **Painel Restrito + Ásia** ($J = 8$, adicionando Coreia do Sul e Japão ao subconjunto restrito).
+Para verificar que nossos resultados não dependem da fronteira escolhida para o *donor pool*, comparamos oito definições: 
+
+(i) **Painel `PRINTO01` Completo** ($J = 35$, todas as séries `PRINTO01` balanceadas); 
+(ii) **Painel Amplo (sem Irlanda)** ($J = 34$, excluindo apenas a Irlanda); 
+(iii) **Painel Principal** ($J = 31$); 
+(iv) **Painel sem Exportadores de Petróleo** ($J = 28$, removendo também Canadá, Colômbia e Noruega); 
+(v) **Painel sem Periferia do Euro (GIPS)** ($J = 27$, removendo conjuntamente Grécia, Espanha, Portugal e Itália pela crise soberana de 2010–2013); 
+(vi) **Painel sem GIPS e Holanda** ($J = 26$, removendo também os cortes de Groningen anunciados em jan./2014); 
+(vii) **Painel Restrito** ($J = 6$: Alemanha, Áustria, Bélgica, Chile, EUA e México); 
+(viii) **Painel Restrito + Ásia** ($J = 8$, adicionando Coreia do Sul e Japão ao subconjunto restrito).
 
 ```{r}
 #| cache: true
@@ -1967,7 +1986,9 @@ cat(tex_pen, "\n")
 
 # Conclusão
 
-Este relatório apresentou a primeira etapa empírica da pesquisa sobre mudanças de tendência da produção industrial brasileira, integrando a inspeção exploratória atualizada (jan./2002–`r ultimo_mes_abrev`) a uma avaliação quase-experimental da Grande Recessão Brasileira via Método de Controle Sintético. Corrigindo fragilidades de seleção *post-hoc* e otimização não convexa, a especificação principal adotada — **Painel Principal (**$J = 31$) construído por critérios estritamente pré-tratamento e de mensuração, estimado pelo programa quadrático convexo global com **todos os 147 meses pré-intervenção (**$\mathbf{V} = \mathbf{I}_{147}$) — obteve bom ajuste histórico ($\text{RMSPE}_{\text{pré}} =$ `r fmt_br(rmspe_pre_C, 2)`; $\text{RMSPE}_{\text{24m}} =$ `r fmt_br(rmspe_24m_C, 2)`).
+Este relatório apresentou a primeira etapa empírica da pesquisa sobre mudanças de tendência da produção industrial brasileira, integrando a inspeção exploratória atualizada (jan./2002–`r ultimo_mes_abrev`) a uma avaliação quase-experimental da Grande Recessão Brasileira via Método de Controle Sintético. 
+
+Corrigindo fragilidades de seleção *post-hoc* e otimização não convexa, a especificação principal adotada **Painel Principal (**$J = 31$) construído por critérios estritamente pré-tratamento e de mensuração, estimado pelo programa quadrático convexo global com **todos os 147 meses pré-intervenção (**$\mathbf{V} = \mathbf{I}_{147}$), obteve bom ajuste histórico ($\text{RMSPE}_{\text{pré}} =$ `r fmt_br(rmspe_pre_C, 2)`; $\text{RMSPE}_{\text{24m}} =$ `r fmt_br(rmspe_24m_C, 2)`).
 
 Na janela causal principal da recessão (**abr./2014–dez./2016**, 33 meses segundo o CODACE/FGV), a produção industrial brasileira operou **`r fmt_br(abs(imp_14_16$Perda_Media_Pontos), 2)` pontos abaixo do contrafactual sintético** (hiato relativo médio de **`r fmt_br(imp_14_16$Perda_Media_Percentual, 2)`%**), com vale de **`r fmt_br(imp_14_16$Perda_Maxima_Vale, 2)` pontos** e déficit acumulado de **`r fmt_br(imp_14_16$Perda_Acumulada_Pontos, 2)` pontos-mês** (equivalente a `r fmt_br(abs(imp_14_16$Perda_Acumulada_Pontos)/100, 1)` meses de produção no patamar médio 2002–mar./2014). Nos anos subsequentes (**2017–2019**), o descolamento ampliou-se para `r fmt_br(imp_17_19$Perda_Media_Pontos, 2)` pontos, evidenciando ausência de reversão e persistência compatível com histerese industrial.
 
@@ -1976,8 +1997,10 @@ Os testes formais sustentam a significância e a estabilidade do resultado princ
 **Limitações metodológicas:** Três ressalvas delimitam a interpretação desta entrega:
 
 - **Ausência de covariáveis estruturais externas (**$\mathbf{Z}_j$): toda a identificação apoia-se no pareamento da trajetória mensal pré-tratamento da produção industrial.
+
 - **Risco de viés de interpolação no Painel Principal:** a combinação convexa aproxima economias asiáticas e europeias de regimes distintos, ainda que atenuada pela verificação penalizada e pela constatação de que Holanda e Grécia tornam a estimativa mais conservadora.
-- **Desaceleração prévia e choques posteriores:** o placebo no tempo sem *look-ahead* (jan./2012) revela um desvio prévio moderado (`r fmt_br(vies_pl_oos, 2)` pontos em 2012–mar./2014) associado à Nova Matriz Econômica — mais de cinco vezes inferior à ruptura observada após abril de 2014 —, enquanto o horizonte 2017–2019 incorpora choques domésticos posteriores (greve dos caminhoneiros em 2018 e Brumadinho em 2019) e não deve ser atribuído integralmente à recessão de 2014–2016.
+
+- **Desaceleração prévia e choques posteriores:** o placebo no tempo sem *look-ahead* (jan./2012) revela um desvio prévio moderado (`r fmt_br(vies_pl_oos, 2)` pontos em 2012–mar./2014) associado à Nova Matriz Econômica, mais de cinco vezes inferior à ruptura observada após abril de 2014, enquanto o horizonte 2017–2019 incorpora choques domésticos posteriores (greve dos caminhoneiros em 2018 e Brumadinho em 2019) e não deve ser atribuído integralmente à recessão de 2014–2016.
 
 {{< pagebreak >}}
 
