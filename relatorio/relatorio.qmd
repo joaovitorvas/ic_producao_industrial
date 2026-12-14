@@ -2120,7 +2120,8 @@ Conforme detalhado na Tabela 14, à medida que $\lambda$ cresce de $0$ para $0{,
 
 ```{=latex}
 \begingroup
-\setlength{\parskip}{3pt}
+\setlength{\parskip}{1.5pt}
+\linespread{0.96}\selectfont
 ```
 
 # Conclusão
@@ -2140,7 +2141,7 @@ Quanto à inferência estatística, a magnitude do hiato mostra-se estável sob 
 - **Desaceleração prévia e choques posteriores:** o placebo no tempo sem *look-ahead* (jan./2012) revela um desvio prévio moderado (`r fmt_br(vies_pl_oos, 2)` pontos em 2012–mar./2014) associado à Nova Matriz Econômica, mais de cinco vezes inferior à ruptura observada após abril de 2014, enquanto o horizonte 2017–2019 incorpora choques domésticos posteriores (greve dos caminhoneiros em 2018 e Brumadinho em 2019) e não deve ser atribuído integralmente à recessão de 2014–2016.
 
 ```{=latex}
-\vspace{-0.4em}
+\vspace{-0.7em}
 ```
 
 # Próximos Passos
